@@ -12,3 +12,4 @@ createRoot(document.getElementById("root")).render(
     </Provider>
   </StrictMode>
 );
+// CI/CD pipeline test (comment-only change, safe to remove)

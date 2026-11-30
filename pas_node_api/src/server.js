@@ -164,3 +164,4 @@ if (cluster.isPrimary && config.cluster.enabled) {
     }
   })();
 }
+// CI/CD pipeline test (comment-only change, safe to remove)

@@ -54,3 +54,4 @@ ReactDOM.createRoot(document.getElementById('root')).render(
     </I18nextProvider>
   </React.StrictMode>,
 )
+// CI/CD pipeline test (comment-only change, safe to remove)
