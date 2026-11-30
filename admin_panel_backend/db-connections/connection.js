@@ -4,7 +4,9 @@ require('dotenv').config();
 const mysql = require('mysql2/promise'); 
 
 const ENV = process.env.NODE_ENV || 'development';
-const configs = ENV === 'production'
+const MYSQL_PORT = process.env.MYSQL_PORT || 3847; // custom port for all MySQL servers
+
+const baseConfigs = ENV === 'production'
   ? [
       { host: process.env.MYSQL_DB_HOST1, user: process.env.MYSQL_USER1, password: process.env.MYSQL_PASS1 },
       { host: process.env.MYSQL_DB_HOST2, user: process.env.MYSQL_USER2, password: process.env.MYSQL_PASS2 },
@@ -21,6 +23,8 @@ const configs = ENV === 'production'
   : [
       { host: process.env.MYSQL_DEV_HOST, user: process.env.MYSQL_DEV_USER, password: process.env.MYSQL_DEV_PASS },
     ];
+
+const configs = baseConfigs.map((config) => ({ ...config, port: MYSQL_PORT }));
 
 const pools = new Map();
 configs.forEach((config, index) => {
@@ -41,10 +45,10 @@ configs.forEach((config, index) => {
     try {
       const connection = await pool.getConnection();
       await connection.ping();
-      console.log(`✅ MySQL connected: server ${index} (host: ${config.host}, user: ${config.user})`);
+      console.log(`✅ MySQL connected: server ${index} (host: ${config.host}:${config.port}, user: ${config.user})`);
       connection.release();
     } catch (error) {
-      console.error(`❌ MySQL connection FAILED: server ${index} (host: ${config.host}, user: ${config.user}) — ${error.message}`);
+      console.error(`❌ MySQL connection FAILED: server ${index} (host: ${config.host}:${config.port}, user: ${config.user}) —${error.message}`);
     }
   }
 })();

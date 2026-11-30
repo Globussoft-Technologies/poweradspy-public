@@ -40,7 +40,7 @@ const connectToMongo = async () => {
   } else {
     // PAS uses direct IP connection (mongodb)
     if (mongoUsername && mongoPassword) {
-      mongoURI = `mongodb://${mongoUsername}:${mongoPassword}@${mongoHost}:${mongoPort}/${mongoDatabase}`;
+      mongoURI = `mongodb://${mongoUsername}:${mongoPassword}@${mongoHost}:${mongoPort}/${mongoDatabase}?authSource=admin`;
     } else {
       mongoURI = `mongodb://${mongoHost}:${mongoPort}/${mongoDatabase}`;
     }
