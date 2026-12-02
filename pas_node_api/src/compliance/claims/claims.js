@@ -20,7 +20,15 @@
  *     complaint id does not restart a finished hash job).
  *   - A claim's status is shown to the claimant only with a status key derived from the complaint id with a server secret (a complaint id
  *     alone is not proof of identity, and no key has to be stored).
- *   - Nothing here deletes a claim or sends an email.
+
+*   - Nothing here deletes a claim. An email is sent only by the email confirmation below.
+ *
+ * Email confirmation (compliance.claims.emailConfirmation, OFF by default; when off, accept works exactly as before):
+ *   Accept does NOT accept. The claim stays `pending`; each configured approver gets an email with a link signed with the server secret.
+ *   No extra table: the request is kept in the claim's own (unused while pending) processing_status / processing_result columns. The first
+ *   approver who confirms accepts the claim and only then the blocking runs. A decline by any approver closes the request (the claim stays
+ *   pending, the reviewer can ask again). Links expire (expiresHours). Accepting again while waiting sends new links and voids the old ones. Opening a link (GET) changes nothing, so mail scanners that open links cannot
+ *   confirm: the approver has to press the button on that page (POST).
  *
  * Off by default (compliance.claims.enabled); the routes are in src/services/copyrightClaimsRoutes.js.
  */
@@ -30,6 +38,8 @@ const crypto = require('crypto');
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const EMAIL = /^[^\s@]{1,64}@[^\s@]{1,190}\.[^\s@]{2,}$/;
 const CLAIMS_TABLE = 'copyright_claims';
+const AWAITING_EMAIL = 'awaiting_email'; // processing_status of a pending claim whose accept waits for an approver's email
+const TOKEN = /^[0-9a-f]{64}$/;
 const STATUS = Object.freeze({ PENDING: 'pending', ACCEPTED: 'accepted', REJECTED: 'rejected' });
 const PROCESSING = Object.freeze({ NONE: 'none', OK: 'ok', PARTIAL: 'partial', FAILED: 'failed' });
 // No 0 / O / 1 / I / L: a reference is read aloud and typed in an email subject.
@@ -165,6 +175,50 @@ const repository = {
   },
 };
 
+/**
+ * The confirmation request lives in the claim's own row (no extra table): while a claim is pending its processing_* columns are unused,
+ * so processing_status = 'awaiting_email' and processing_result = { confirmation: {...} }. Every change is a compare-and-set on the row
+ * (WHERE status = 'pending' AND the old processing_result), so two answers at once cannot both win.
+ */
+const confirmationStore = {
+  async swap(sql, { complaintId, fromResult, toStatus, toResult }) {
+    const now = utc();
+    const out = await sql.query(
+      `UPDATE ${CLAIMS_TABLE} SET processing_status = ?, processing_result = ?, updated_at = ?
+        WHERE complaint_id = ? AND status = 'pending' AND processing_result <=> ?`,
+      [toStatus, toResult, now, complaintId, fromResult]
+    );
+    return Boolean(out?.affectedRows);
+  },
+};
+
+/** The link's signature: who (email), for which request (nonce) of which claim. Without the server secret it cannot be made. */
+const signLink = (secret, complaintId, nonce, email) =>
+  crypto.createHmac('sha256', String(secret)).update(`claim-confirm:${String(complaintId).toLowerCase()}:${nonce}:${email}`).digest('hex');
+
+/** The confirmation request stored in a claim row, or null. */
+function confirmationIn(row) {
+  if (!row?.processing_result || row.status !== STATUS.PENDING) return null;
+  try { const c = JSON.parse(row.processing_result)?.confirmation; return c && typeof c === 'object' ? c : null; } catch { return null; }
+}
+
+const escapeHtml = (s) => String(s ?? '').replace(/[&<>"']/g, (ch) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch]));
+
+/** The approver's email: what is claimed, who asked, and the link. */
+function confirmationEmail({ row, link, requestedBy, note, expiresAt }) {
+  const subject = `Confirm copyright claim ${row.claim_reference}: block "${oneLine(row.name, 80)}"`;
+  const lines = [
+    ['Claim', row.claim_reference], ['Advertiser to block', row.name], ['Reason', row.reason],
+    ['Complainant', `${row.complainant_name} (${row.complainant_org})`], ['Accepted by', requestedBy], ['Note', note || ''], ['Link valid until (UTC)', expiresAt],
+  ];
+  const html = `<p>A reviewer accepted a copyright claim. <b>Nothing is blocked until you confirm.</b> Accepting blocks this advertiser on every network and its existing ads will be removed.</p>
+<table cellpadding="4">${lines.filter(([, v]) => v).map(([k, v]) => `<tr><td><b>${escapeHtml(k)}</b></td><td>${escapeHtml(v)}</td></tr>`).join('')}</table>
+<p><a href="${escapeHtml(link)}">Open the claim to confirm or decline</a></p>
+<p>If you did not expect this email, do nothing: the link expires and nothing is blocked.</p>`;
+  const text = `${lines.filter(([, v]) => v).map(([k, v]) => `${k}: ${v}`).join('\n')}\n\nConfirm or decline: ${link}\n`;
+  return { subject, html, text };
+}
+
 // ═══ 2. Service ═══
 /**
  * @param {Object} deps
@@ -176,9 +230,12 @@ const repository = {
  * @param {(name:string)=>string} [deps.normalizeName]
  * @param {Object} [deps.precheckDeps]  { networks(): string[], sources, searchSql(network) } for the read-only search before a decision
  */
-function createClaimsService({ settings, getSql, repo = repository, submitAdvertiser, attachments, normalizeName = (s) => String(s).trim().toLowerCase(), precheckDeps, log, random = crypto.randomBytes }) {
+function createClaimsService({ settings, getSql, repo = repository, submitAdvertiser, attachments, normalizeName = (s) => String(s).trim().toLowerCase(), precheckDeps, log, random = crypto.randomBytes,
+  confirmStore = confirmationStore, sendMail = null, now = () => new Date() }) {
   const logger = log || { info() {}, warn() {}, error() {} };
   const bad = (error, message) => ({ ok: false, error, message });
+  const confirmSettings = settings.emailConfirmation || {};
+  const confirmationOn = () => confirmSettings.enabled === true;
   const home = () => getSql(settings.homeNetwork);
   const needSql = () => { const sql = home(); return sql || null; };
 
@@ -301,7 +358,8 @@ function createClaimsService({ settings, getSql, repo = repository, submitAdvert
       if (attachments) {
         try { files = await attachments.listFiles({ sql, complaintId: row.complaint_id }); } catch (err) { filesError = 'unable to list the files'; }
       }
-      return { ok: true, claim: fullView(row), files, filesError };
+      const confirmation = confirmationOf(row);
+      return { ok: true, claim: confirmation ? { ...fullView(row), confirmation } : fullView(row), files, filesError };
     } catch (err) {
       return bad('failed', err.message);
     }
@@ -366,6 +424,7 @@ function createClaimsService({ settings, getSql, repo = repository, submitAdvert
       if (!row) return bad('not_found', 'no such claim');
       if (row.status === STATUS.REJECTED) return bad('already_decided', 'this claim was already rejected');
       if (row.status === STATUS.ACCEPTED) return { ok: true, status: STATUS.ACCEPTED, already: true, processingStatus: row.processing_status };
+      if (confirmationOn()) return await requestConfirmation(sql, row, by, oneLine(note, 255));
       const won = await repo.decide(sql, { complaintId: id, status: STATUS.ACCEPTED, by, reason: oneLine(note, 255), evidenceReviewed: true });
       if (!won) {
         const now = await readBack(sql, id);
@@ -378,6 +437,128 @@ function createClaimsService({ settings, getSql, repo = repository, submitAdvert
       logger.error('a claim could not be accepted', { error: err.message });
       return bad('failed', 'the decision could not be recorded');
     }
+  }
+
+  /**
+   * Email confirmation, step 1 (called by accept when it is on): a new request (a fresh nonce, so any older links stop working), one signed
+   * link per approver, the emails. The claim stays pending. If no email could be sent, the request is taken back: nothing is half-done.
+   */
+  async function requestConfirmation(sql, row, by, note) {
+    const recipients = (confirmSettings.recipients || []).filter((e) => EMAIL.test(e));
+    if (!recipients.length || !confirmSettings.confirmUrlBase || !settings.statusSecret || typeof sendMail !== 'function') {
+      return bad('not_configured', 'email confirmation is on but has no approvers, no link address, no secret or no mail sender');
+    }
+    const expiresAt = utc(new Date(now().getTime() + (Number(confirmSettings.expiresHours) || 24) * 3600 * 1000));
+    const request = { nonce: random(16).toString('hex'), state: 'waiting', requestedBy: by, note: note || null, requestedAt: utc(now()), expiresAt, recipients };
+    const stored = JSON.stringify({ confirmation: request });
+    if (!(await confirmStore.swap(sql, { complaintId: row.complaint_id, fromResult: row.processing_result ?? null, toStatus: AWAITING_EMAIL, toResult: stored }))) {
+      return bad('already_decided', 'this claim changed at the same time; open it again');
+    }
+    const sentTo = [];
+    for (const email of recipients) {
+      const link = `${confirmSettings.confirmUrlBase}/claim-confirmation/${row.complaint_id}/${signLink(settings.statusSecret, row.complaint_id, request.nonce, email)}`;
+      let sent = false;
+      try { sent = (await sendMail({ to: email, ...confirmationEmail({ row, link, requestedBy: by, note, expiresAt }) }))?.ok === true; } catch (err) { sent = false; }
+      if (sent) sentTo.push(email);
+      else logger.error('a claim confirmation email could not be sent', { complaintId: row.complaint_id, to: email });
+    }
+    if (!sentTo.length) {
+      await confirmStore.swap(sql, { complaintId: row.complaint_id, fromResult: stored, toStatus: row.processing_status || PROCESSING.NONE, toResult: row.processing_result ?? null });
+      return bad('email_failed', 'the confirmation email could not be sent; nothing was accepted');
+    }
+    if (sentTo.length !== recipients.length) {
+      // only the approvers who got the email are listed (their links are the only ones that work anyway)
+      await confirmStore.swap(sql, { complaintId: row.complaint_id, fromResult: stored, toStatus: AWAITING_EMAIL, toResult: JSON.stringify({ confirmation: { ...request, recipients: sentTo } }) });
+    }
+    logger.info('claim accept is waiting for email confirmation', { complaintId: row.complaint_id, requestedBy: by, sentTo });
+    return { ok: true, status: STATUS.PENDING, awaitingConfirmation: true, sentTo, expiresAt };
+  }
+
+  /** Find the claim and the approver a link belongs to. Read only. */
+  async function openLink(sql, complaintId, token) {
+    if (!UUID.test(String(complaintId || '')) || !TOKEN.test(String(token || ''))) return bad('not_found', 'this link is not valid');
+    const claim = await readBack(sql, String(complaintId).toLowerCase());
+    if (!claim) return bad('not_found', 'this link is not valid');
+    // the newest request is in the row; a link of an older (replaced) request matches nothing
+    let request = confirmationIn(claim);
+    if (!request && claim.status !== STATUS.PENDING) {
+      // decided already: the stored request is gone from view, but say so plainly instead of "not valid"
+      return { ok: true, claim, request: null, email: null, linkState: 'closed' };
+    }
+    const email = request && request.nonce && (request.recipients || []).find((e) => sameText(signLink(settings.statusSecret, claim.complaint_id, request.nonce, e), token));
+    if (!email) {
+      if (request && request.state !== 'waiting') return { ok: true, claim, request, email: null, linkState: 'closed' };
+      return bad('not_found', 'this link is not valid (it may have been replaced by a newer email)');
+    }
+    const expired = String(request.expiresAt) < utc(now());
+    return { ok: true, claim, request, email, linkState: request.state !== 'waiting' ? 'closed' : expired ? 'expired' : 'open' };
+  }
+
+  const linkView = (o) => ({
+    reference: o.claim.claim_reference, name: o.claim.name, reason: o.claim.reason, complainant: `${o.claim.complainant_name} (${o.claim.complainant_org})`,
+    requestedBy: o.request?.requestedBy || null, note: o.request?.note || null, email: o.email, expiresAt: o.request?.expiresAt || null,
+    linkStatus: o.linkState === 'open' ? 'pending' : o.linkState, claimStatus: o.claim.status,
+  });
+
+  /** What the approver's page shows. Read only. */
+  async function peekConfirmation({ complaintId, token }) {
+    const sql = needSql();
+    if (!sql) return bad('no_database', 'the claims database is not connected');
+    try {
+      const opened = await openLink(sql, complaintId, token);
+      return opened.ok ? { ok: true, ...linkView(opened) } : opened;
+    } catch (err) {
+      logger.error('a claim confirmation link could not be read', { error: err.message });
+      return bad('failed', 'the link could not be read');
+    }
+  }
+
+  /**
+   * Email confirmation, step 2: the approver pressed Confirm or Decline. Confirm = the claim is accepted (by the reviewer, confirmed by this
+   * approver) and the blocking runs, exactly as a direct accept. Decline = the request is closed (every link stops); the claim stays pending.
+   */
+  async function answerConfirmation({ complaintId, token, action }) {
+    if (action !== 'confirm' && action !== 'decline') return bad('invalid_action', 'action must be confirm or decline');
+    const sql = needSql();
+    if (!sql) return bad('no_database', 'the claims database is not connected');
+    try {
+      const opened = await openLink(sql, complaintId, token);
+      if (!opened.ok) return opened;
+      const { claim, request, email } = opened;
+      if (claim.status !== STATUS.PENDING) return bad('already_decided', `this claim was already ${claim.status}; nothing was changed`);
+      if (opened.linkState === 'expired') return bad('link_expired', 'this link has expired; nothing was changed');
+      if (opened.linkState !== 'open') return bad('link_used', 'this request was already answered; nothing was changed');
+
+      // close the request first (compare-and-set on the row): of two answers at once only one gets past this line
+      const closed = { ...request, nonce: null, state: action === 'confirm' ? 'confirmed' : 'declined', answeredBy: email, answeredAt: utc(now()) };
+      if (!(await confirmStore.swap(sql, { complaintId: claim.complaint_id, fromResult: claim.processing_result, toStatus: PROCESSING.NONE, toResult: JSON.stringify({ confirmation: closed }) }))) {
+        return bad('link_used', 'this request was already answered; nothing was changed');
+      }
+      if (action === 'decline') {
+        logger.info('claim accept was declined by email', { complaintId: claim.complaint_id, by: email });
+        return { ok: true, action: 'declined', ...linkView({ ...opened, linkState: 'declined' }) };
+      }
+      const by = oneLine(`${request.requestedBy} (confirmed by ${email})`, 128);
+      const won = await repo.decide(sql, { complaintId: claim.complaint_id, status: STATUS.ACCEPTED, by, reason: request.note || '', evidenceReviewed: true });
+      if (!won) return bad('already_decided', 'this claim was decided at the same time by someone else');
+      logger.info('claim accepted after email confirmation', { complaintId: claim.complaint_id, by });
+      const processed = await runProcessing(sql, { ...claim, status: STATUS.ACCEPTED }, by);
+      return { ok: true, action: 'confirmed', processingStatus: processed.status, ...linkView({ ...opened, linkState: 'confirmed', claim: { ...claim, status: STATUS.ACCEPTED } }) };
+    } catch (err) {
+      logger.error('a claim confirmation could not be recorded', { error: err.message });
+      return bad('failed', 'the answer could not be recorded; please try the link again');
+    }
+  }
+
+  /** For the reviewer: the confirmation request stored in a pending claim (null when the feature is off or there is none). */
+  function confirmationOf(row) {
+    if (!confirmationOn()) return null;
+    const c = confirmationIn(row);
+    if (!c) return null;
+    const expired = c.state === 'waiting' && String(c.expiresAt) < utc(now());
+    const state = expired ? 'expired' : c.state;
+    const recipients = (c.recipients || []).map((e) => ({ email: e, status: c.answeredBy === e ? c.state : state === 'waiting' ? 'pending' : state === 'expired' ? 'expired' : 'closed' }));
+    return { state, requestedBy: c.requestedBy, requestedAt: c.requestedAt, expiresAt: c.expiresAt, recipients };
   }
 
   /** Reject a claim (a reason is required). Rejecting again does nothing; rejecting an accepted claim is refused. */
@@ -443,7 +624,8 @@ function createClaimsService({ settings, getSql, repo = repository, submitAdvert
     }
   }
 
-  return { validate, databaseOf: needSql, submit, getStatus, claimForUpload, list, summary, get, precheck, accept, reject, retryProcessing, openFile, isEnabled: () => settings.enabled === true };
+  return { validate, databaseOf: needSql, submit, getStatus, claimForUpload, list, summary, get, precheck, accept, reject, retryProcessing, openFile,
+    peekConfirmation, answerConfirmation, confirmationEnabled: confirmationOn, isEnabled: () => settings.enabled === true };
 }
 
 /** The list row: enough to choose a claim, no contact details. */
@@ -469,6 +651,6 @@ function fullView(r) {
 }
 
 module.exports = {
-  STATUS, PROCESSING, CLAIMS_TABLE, oneLine, evidenceUrlOf, newReference, fingerprintOf, statusKeyOf, processingOf,
+  STATUS, PROCESSING, CLAIMS_TABLE, AWAITING_EMAIL, confirmationStore, signLink, confirmationEmail, escapeHtml, oneLine, evidenceUrlOf, newReference, fingerprintOf, statusKeyOf, processingOf,
   repository, createClaimsService, shortView, fullView,
 };

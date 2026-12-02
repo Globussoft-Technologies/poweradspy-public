@@ -190,7 +190,9 @@ export default function CopyrightClaims({ onFollowClaim } = {}) {
       const { ok, json } = await api(`/${openId}/${dialog}`, { method: "POST", body });
       if (!ok) { toast.error(json?.message || "The decision could not be recorded."); return; }
       const processing = json?.data?.processingStatus;
-      if (dialog === "accept") {
+      if (dialog === "accept" && json?.data?.awaitingConfirmation) {
+        toast.info(`Not accepted yet: waiting for email confirmation from ${(json.data.sentTo || []).join(", ")}. Nothing is blocked until one of them confirms.`);
+      } else if (dialog === "accept") {
         toast[processing === "ok" ? "success" : "warn"](processing === "ok" ? "Accepted. The advertiser is blocked and its images are queued." : "Accepted, but some steps did not finish. See the details and use Retry.");
       } else {
         toast.success("Rejected.");
@@ -408,6 +410,18 @@ export default function CopyrightClaims({ onFollowClaim } = {}) {
                 </section>
               )}
 
+              {claim.status === "pending" && claim.confirmation && (
+                <section className={`rounded-lg border px-3 py-2 text-sm ${claim.confirmation.state === "waiting" ? "border-amber-300 bg-amber-50 text-amber-900" : "border-gray-200 bg-gray-50 text-gray-800"}`}>
+                  <div className="font-semibold">
+                    {claim.confirmation.state === "waiting" ? "Waiting for email confirmation" : claim.confirmation.state === "declined" ? "Declined by email" : claim.confirmation.state === "expired" ? "Confirmation link expired" : "Confirmation request closed"}
+                  </div>
+                  <div className="text-xs mt-1">Accepted by {claim.confirmation.requestedBy} on {fmtDate(claim.confirmation.requestedAt)}. Nothing is blocked until an approver confirms.</div>
+                  <ul className="text-xs mt-1">
+                    {(claim.confirmation.recipients || []).map((r) => <li key={r.email}>{r.email}: <b>{r.status}</b></li>)}
+                  </ul>
+                  {claim.confirmation.state === "waiting" && <div className="text-xs mt-1">Pressing Accept again sends new links and cancels these.</div>}
+                </section>
+              )}
               {claim.status === "pending" ? (
                 <section className="flex gap-3 pt-2">
                   <button onClick={() => { setReviewed(false); setNote(""); setDialog("accept"); }} className="h-10 px-4 rounded-lg bg-[#1540a4]! text-white text-sm font-medium hover:bg-[#12358a]!">Accept…</button>

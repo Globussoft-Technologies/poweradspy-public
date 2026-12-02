@@ -725,3 +725,174 @@ describe("claims > opening an evidence file", () => {
     expect((await down.service.openFile({ complaintId: ID, fileId: ID2 })).error).toBe("no_database");
   });
 });
+
+// ── email confirmation (compliance.claims.emailConfirmation): accept waits for an approver's email; kept in the claim row, no extra table ──
+describe("claims > email confirmation", () => {
+  const APPROVERS = ["approver.one@example.com", "approver.two@example.com"];
+  const CONFIRM = { enabled: true, recipients: APPROVERS, confirmUrlBase: "https://api.example.com/api/v1/copyright", expiresHours: 24 };
+
+  // the same compare-and-set as confirmationStore.swap, on the fake claims table
+  const fakeStore = (repo) => ({
+    async swap(_s, { complaintId, fromResult, toStatus, toResult }) {
+      const r = repo.rows.get(complaintId);
+      if (!r || r.status !== "pending" || (r.processing_result ?? null) !== (fromResult ?? null)) return false;
+      Object.assign(r, { processing_status: toStatus, processing_result: toResult });
+      return true;
+    },
+  });
+
+  async function setup({ confirm = CONFIRM, sendMail = vi.fn(async () => ({ ok: true })), clock = new Date("2026-12-01T10:00:00Z"), secret = "status-secret" } = {}) {
+    const repo = fakeRepo();
+    const submitAdvertiser = vi.fn(async () => okIntake());
+    let n = 0;
+    const random = (size) => Buffer.alloc(size, ++n);
+    const service = C.createClaimsService({
+      settings: { ...SETTINGS, statusSecret: secret, emailConfirmation: confirm }, getSql: () => ({ fake: true }), repo, submitAdvertiser, log: silent, random,
+      confirmStore: fakeStore(repo), sendMail, now: () => clock, normalizeName: (s) => String(s).trim().toLowerCase(),
+    });
+    await service.submit(claim());
+    const linkOf = (i) => sendMail.mock.calls[i][0].text.match(/claim-confirmation\/([0-9a-f-]{36})\/([0-9a-f]{64})/);
+    const tokenOf = (i) => linkOf(i)[2];
+    return { service, repo, submitAdvertiser, sendMail, linkOf, tokenOf, setClock: (d) => { clock = d; } };
+  }
+  const accept = (s) => s.service.accept({ complaintId: ID, reviewedBy: "reviewer1", evidenceReviewed: true, note: "looks right" });
+  const answer = (s, i, action) => s.service.answerConfirmation({ complaintId: ID, token: s.tokenOf(i), action });
+
+  it("is off by default: accept blocks at once, no email, the row is untouched (the old behaviour)", async () => {
+    const t = await setup({ confirm: null });
+    const out = await accept(t);
+    expect(out).toMatchObject({ ok: true, status: "accepted", processingStatus: "ok" });
+    expect(t.submitAdvertiser).toHaveBeenCalledTimes(1);
+    expect(t.sendMail).not.toHaveBeenCalled();
+    expect((await t.service.get(ID)).claim.confirmation).toBeUndefined();
+  });
+
+  it("on: accept only emails the approvers; the claim stays pending and nothing is blocked", async () => {
+    const t = await setup();
+    const out = await accept(t);
+    expect(out).toMatchObject({ ok: true, status: "pending", awaitingConfirmation: true, sentTo: APPROVERS, expiresAt: "2026-12-02 10:00:00" });
+    expect(t.submitAdvertiser).not.toHaveBeenCalled();
+    expect(t.repo.rows.get(ID)).toMatchObject({ status: "pending", processing_status: "awaiting_email" });
+    expect(t.sendMail.mock.calls.map((c) => c[0].to)).toEqual(APPROVERS);
+    expect(t.sendMail.mock.calls[0][0].subject).toContain("Example Advertiser");
+    expect(t.linkOf(0)[1]).toBe(ID);
+    expect(t.tokenOf(0)).not.toBe(t.tokenOf(1)); // one link per approver
+    expect(t.repo.rows.get(ID).processing_result).not.toContain(t.tokenOf(0)); // the link is not stored
+    expect((await t.service.get(ID)).claim.confirmation).toMatchObject({ state: "waiting", requestedBy: "reviewer1", recipients: [{ email: APPROVERS[0], status: "pending" }, { email: APPROVERS[1], status: "pending" }] });
+    // the list and the summary are not confused by it
+    expect((await t.service.summary())).toMatchObject({ pending: 1, failingProcessing: 0 });
+  });
+
+  it("opening the link changes nothing; Confirm accepts (credited to both people) and runs the blocking once; every link then dies", async () => {
+    const t = await setup();
+    await accept(t);
+    const peek = await t.service.peekConfirmation({ complaintId: ID, token: t.tokenOf(1) });
+    expect(peek).toMatchObject({ ok: true, name: "Example Advertiser", email: APPROVERS[1], linkStatus: "pending", claimStatus: "pending" });
+    expect(t.repo.rows.get(ID).status).toBe("pending");
+
+    expect(await answer(t, 1, "confirm")).toMatchObject({ ok: true, action: "confirmed", processingStatus: "ok" });
+    expect(t.repo.rows.get(ID)).toMatchObject({ status: "accepted", processing_status: "ok", decided_by: `reviewer1 (confirmed by ${APPROVERS[1]})`, decision_reason: "looks right" });
+    expect(t.submitAdvertiser).toHaveBeenCalledTimes(1);
+
+    expect((await answer(t, 1, "confirm")).error).toBe("already_decided");
+    expect((await answer(t, 0, "confirm")).error).toBe("already_decided");
+    expect(t.submitAdvertiser).toHaveBeenCalledTimes(1);
+  });
+
+  it("Decline closes the request, keeps the claim pending, blocks nothing; Accept again sends new links and the old ones stop", async () => {
+    const t = await setup();
+    await accept(t);
+    expect(await answer(t, 0, "decline")).toMatchObject({ ok: true, action: "declined" });
+    expect(t.repo.rows.get(ID)).toMatchObject({ status: "pending", processing_status: "none" });
+    expect(t.submitAdvertiser).not.toHaveBeenCalled();
+    expect((await answer(t, 1, "confirm")).error).toBe("link_used");
+    expect((await t.service.get(ID)).claim.confirmation).toMatchObject({ state: "declined", recipients: [{ email: APPROVERS[0], status: "declined" }, { email: APPROVERS[1], status: "closed" }] });
+
+    await accept(t);
+    expect(t.sendMail).toHaveBeenCalledTimes(4);
+    expect((await answer(t, 1, "confirm")).error).toBe("not_found"); // a link of the replaced request
+    expect((await answer(t, 3, "confirm")).ok).toBe(true);
+    expect(t.repo.rows.get(ID).status).toBe("accepted");
+  });
+
+  it("an expired link, a forged or wrong-claim token, a bad action or an already rejected claim change nothing", async () => {
+    const t = await setup();
+    await accept(t);
+    expect((await t.service.answerConfirmation({ complaintId: ID, token: "f".repeat(64), action: "confirm" })).error).toBe("not_found");
+    expect((await t.service.answerConfirmation({ complaintId: ID, token: "nope", action: "confirm" })).error).toBe("not_found");
+    expect((await t.service.answerConfirmation({ complaintId: ID2, token: t.tokenOf(0), action: "confirm" })).error).toBe("not_found");
+    expect((await answer(t, 0, "delete")).error).toBe("invalid_action");
+    // signed with another secret: not valid here
+    const other = await setup({ secret: "another-secret" });
+    await accept(other);
+    expect((await t.service.answerConfirmation({ complaintId: ID, token: other.tokenOf(0), action: "confirm" })).error).toBe("not_found");
+
+    t.setClock(new Date("2026-12-02T10:00:01Z"));
+    expect((await answer(t, 0, "confirm")).error).toBe("link_expired");
+    expect((await t.service.get(ID)).claim.confirmation.state).toBe("expired");
+    expect(t.repo.rows.get(ID).status).toBe("pending");
+
+    const r = await setup();
+    await accept(r);
+    await r.service.reject({ complaintId: ID, reviewedBy: "reviewer2", reason: "not ours" });
+    expect((await answer(r, 0, "confirm")).error).toBe("already_decided");
+    expect(r.repo.rows.get(ID).status).toBe("rejected");
+    expect(r.submitAdvertiser).not.toHaveBeenCalled();
+  });
+
+  it("if no email can be sent, nothing is accepted and the row is put back; missing settings are refused, never skipped", async () => {
+    const t = await setup({ sendMail: vi.fn(async () => ({ ok: false })) });
+    expect((await accept(t)).error).toBe("email_failed");
+    expect(t.repo.rows.get(ID)).toMatchObject({ status: "pending", processing_status: "none", processing_result: null });
+
+    const half = await setup({ sendMail: vi.fn(async ({ to }) => ({ ok: to === APPROVERS[0] })) });
+    expect(await accept(half)).toMatchObject({ ok: true, sentTo: [APPROVERS[0]] });
+    expect((await half.service.get(ID)).claim.confirmation.recipients.map((r) => r.email)).toEqual([APPROVERS[0]]);
+    expect((await answer(half, 0, "confirm")).ok).toBe(true);
+
+    for (const opts of [{ confirm: { ...CONFIRM, recipients: [] } }, { confirm: { ...CONFIRM, confirmUrlBase: "" } }, { secret: "" }]) {
+      const m = await setup(opts);
+      expect((await accept(m)).error).toBe("not_configured");
+      expect(m.submitAdvertiser).not.toHaveBeenCalled();
+      expect(m.repo.rows.get(ID)).toMatchObject({ status: "pending", processing_status: "none" });
+    }
+  });
+
+  it("routes: accept answers 202; the link page is GET-safe and its buttons POST; the routes do not exist when it is off", async () => {
+    const t = await setup();
+    const start = async (service) => {
+      const app = express();
+      app.use(express.json());
+      app.use("/c", createClaimsRouter({ settings: { adminToken: "admin-t", statusSecret: "s", homeNetwork: "facebook" }, requestSettings: { token: "site-t" }, claims: service }));
+      const server = await new Promise((resolve) => { const s = app.listen(0, "127.0.0.1", () => resolve(s)); });
+      return { base: `http://127.0.0.1:${server.address().port}/c`, close: () => new Promise((r) => server.close(r)) };
+    };
+    const s = await start(t.service);
+    try {
+      const acc = await fetch(`${s.base}/admin/claims/${ID}/accept`, { method: "POST", headers: { "content-type": "application/json", "x-copyright-admin-token": "admin-t" }, body: JSON.stringify({ reviewedBy: "reviewer1", evidenceReviewed: true }) });
+      expect(acc.status).toBe(202);
+      expect((await acc.json()).data).toMatchObject({ awaitingConfirmation: true, sentTo: APPROVERS });
+
+      const path = `/claim-confirmation/${ID}/${t.tokenOf(0)}`;
+      const page = await fetch(s.base + path);
+      expect(page.status).toBe(200);
+      const html = await page.text();
+      expect(html).toContain("Confirm this copyright claim?");
+      expect(html).toContain(`${path}/confirm`);
+      expect(page.headers.get("cache-control")).toBe("no-store");
+      expect(t.repo.rows.get(ID).status).toBe("pending");
+
+      const done = await fetch(`${s.base}${path}/confirm`, { method: "POST" });
+      expect(done.status).toBe(200);
+      expect(await done.text()).toContain("Confirmed");
+      expect(t.repo.rows.get(ID).status).toBe("accepted");
+      expect((await fetch(`${s.base}${path}/confirm`, { method: "POST" })).status).toBe(409);
+    } finally { await s.close(); }
+
+    const off = await setup({ confirm: null });
+    const o = await start(off.service);
+    try {
+      expect((await fetch(`${o.base}/claim-confirmation/${ID}/${"a".repeat(64)}`)).status).toBe(404);
+    } finally { await o.close(); }
+  });
+});

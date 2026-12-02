@@ -15,6 +15,11 @@
  *     GET  /admin/claims/:id            the claim, its files (names and states), what processing did
  *     GET  /admin/claims/:id/precheck   the read-only search of each network ("unable to check" is never "no ads found")
  *     POST /admin/claims/:id/accept     { reviewedBy, evidenceReviewed: true, note? }
+ *                                       with compliance.claims.emailConfirmation on: 202 { awaitingConfirmation, sentTo, expiresAt }, nothing blocked yet
+ *
+ *   The approvers (no header: the signed link in their email is the secret; only when emailConfirmation is on)
+ *     GET  /claim-confirmation/:id/:token            a page with the claim and Confirm / Decline (changes nothing)
+ *     POST /claim-confirmation/:id/:token/confirm    accept the claim and run the blocking;  .../decline  close the request
  *     POST /admin/claims/:id/reject     { reviewedBy, reason }
  *     POST /admin/claims/:id/retry      { reviewedBy }  run the processing of an accepted claim again
  *     GET  /admin/claims/:id/files/:fileId   the file, as a download, through this server (no URL of the NAS is ever given out)
@@ -49,7 +54,7 @@ const log = logger.createChild('copyright-claims');
 const reply = (res, code, message, data = null) => res.status(code).json({ code, message, data });
 
 const STATUS_OF = {
-  not_found: 404, conflict: 409, already_decided: 409, not_pending: 409, not_accepted: 409, scan_pending: 409,
+  not_found: 404, conflict: 409, already_decided: 409, not_pending: 409, not_accepted: 409, scan_pending: 409, link_used: 409, link_expired: 410,
   evidence_not_reviewed: 400, reviewer_required: 400, reason_required: 400, invalid_status: 400,
   unavailable: 503, no_database: 503, failed: 503, not_configured: 503,
 };
@@ -189,6 +194,20 @@ function createClaimsRouter({ settings = config.compliance?.claims || {}, reques
     }
   }));
 
+  // ── the approvers' email links (only when compliance.claims.emailConfirmation is on). The secret is the link itself; GET only shows the
+  // claim (a mail scanner opening the link changes nothing), the buttons POST. ──
+  if (typeof service.confirmationEnabled === 'function' && service.confirmationEnabled()) {
+    const confirmLimiter = rateLimit({ windowMs: 60000, max: 30, standardHeaders: true, legacyHeaders: false, message: 'Too many requests, please try again later.' });
+    router.get('/claim-confirmation/:id/:token', confirmLimiter, asyncHandler(async (req, res) => {
+      const out = await service.peekConfirmation({ complaintId: req.params.id, token: req.params.token });
+      return confirmPage(res, out.ok ? 200 : statusOf(out.error), out, null);
+    }));
+    router.post('/claim-confirmation/:id/:token/:action', confirmLimiter, asyncHandler(async (req, res) => {
+      const out = await service.answerConfirmation({ complaintId: req.params.id, token: req.params.token, action: req.params.action });
+      return confirmPage(res, out.ok ? 200 : statusOf(out.error), out, req.params.action);
+    }));
+  }
+
   // ── the admin panel's backend ──
   router.get('/admin/claims/summary', adminLimiter, adminAuth, asyncHandler(async (req, res) => {
     const out = await service.summary();
@@ -218,6 +237,9 @@ function createClaimsRouter({ settings = config.compliance?.claims || {}, reques
     const b = body(req);
     const out = await service.accept({ complaintId: req.params.id, reviewedBy: b.reviewedBy, evidenceReviewed: b.evidenceReviewed, note: b.note });
     if (!out.ok) return reply(res, statusOf(out.error), out.message);
+    if (out.awaitingConfirmation) {
+      return reply(res, 202, 'waiting for email confirmation', { status: out.status, awaitingConfirmation: true, sentTo: out.sentTo, expiresAt: out.expiresAt });
+    }
     return reply(res, 200, out.already ? 'already accepted' : 'ok', { status: out.status, already: Boolean(out.already), processingStatus: out.processingStatus, processing: out.processing || null });
   }));
 
@@ -266,6 +288,50 @@ function createClaimsRouter({ settings = config.compliance?.claims || {}, reques
   return router;
 }
 
+/** The approver's page: the claim and two buttons, or the outcome of pressing one. Plain HTML, no scripts. */
+function confirmPage(res, code, out, action) {
+  const { escapeHtml: e } = require('../compliance/claims/claims');
+  let body;
+  if (!out.ok) {
+    body = `<h2>Nothing was changed</h2><p>${e(out.message || 'This link cannot be used.')}</p>`;
+  } else if (action) {
+    body = out.action === 'confirmed'
+      ? `<h2>Confirmed</h2><p>Claim ${e(out.reference)} is accepted. "${e(out.name)}" is being blocked on every network.</p>`
+      : `<h2>Declined</h2><p>Claim ${e(out.reference)} was NOT accepted. Nothing is blocked; the reviewer has been left to decide again.</p>`;
+  } else {
+    const rows = [['Claim', out.reference], ['Advertiser to block', out.name], ['Reason', out.reason], ['Complainant', out.complainant],
+      ['Accepted by', out.requestedBy], ['Note', out.note], ['Sent to', out.email], ['Valid until (UTC)', String(out.expiresAt || '')]];
+    const table = `<table cellpadding="6">${rows.filter(([, v]) => v).map(([k, v]) => `<tr><td><b>${e(k)}</b></td><td>${e(v)}</td></tr>`).join('')}</table>`;
+    body = out.linkStatus !== 'pending' || out.claimStatus !== 'pending'
+      ? `<h2>This link can no longer be used</h2>${table}<p>Link: ${e(out.linkStatus)}. Claim: ${e(out.claimStatus)}.</p>`
+      : `<h2>Confirm this copyright claim?</h2>${table}
+<p><b>Confirm</b> blocks this advertiser on every network; its existing ads will be removed.</p>
+<form method="post" action="${e(res.req.originalUrl.split('?')[0])}/confirm" style="display:inline"><button style="padding:10px 18px;background:#1540a4;color:#fff;border:0;border-radius:6px">Confirm</button></form>
+<form method="post" action="${e(res.req.originalUrl.split('?')[0])}/decline" style="display:inline;margin-left:12px"><button style="padding:10px 18px">Decline</button></form>`;
+  }
+  res.setHeader('Content-Security-Policy', "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'");
+  res.setHeader('Cache-Control', 'no-store');
+  res.setHeader('Referrer-Policy', 'no-referrer');
+  return res.status(code).type('html').send(`<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Copyright claim confirmation</title></head><body style="font-family:sans-serif;max-width:640px;margin:40px auto;padding:0 16px">${body}</body></html>`);
+}
+
+/** Sends one email through SendGrid (the account the daily mails use). Resolves { ok }; never throws. */
+async function sendClaimMail({ to, subject, html, text }) {
+  const s = config.sendgrid || {};
+  if (!s.apiKey) return { ok: false, error: 'SENDGRID_API_KEY is not set' };
+  try {
+    const axios = require('axios');
+    const r = await axios.post('https://api.sendgrid.com/v3/mail/send', {
+      personalizations: [{ to: [{ email: to }], subject }],
+      from: { email: s.fromEmail || 'noreply@poweradspy.com', name: s.fromName || 'PowerAdSpy' },
+      content: [{ type: 'text/plain', value: text }, { type: 'text/html', value: html }],
+    }, { headers: { Authorization: `Bearer ${s.apiKey}`, 'Content-Type': 'application/json' }, timeout: 10000, validateStatus: () => true });
+    return { ok: r.status >= 200 && r.status < 300, status: r.status };
+  } catch (err) {
+    return { ok: false, error: err.message };
+  }
+}
+
 function buildMonitor() {
   const { createMonitorService } = require('../compliance/monitor/monitor');
   const manager = require('../database/DatabaseManager');
@@ -296,6 +362,7 @@ function buildClaimsService(settings) {
     attachments,
     normalizeName,
     log,
+    sendMail: sendClaimMail,
     precheckDeps: {
       // the networks the blocklist covers: SQL enabled with an insertion block
       networks: () => Object.entries(networksConfig).filter(([, c]) => c?.database?.sql?.enabled && c?.insertion).map(([n]) => n),
@@ -333,4 +400,4 @@ function receiveFiles(req, res, att, { fields = 5 } = {}) {
   });
 }
 
-module.exports = { createClaimsRouter, statusOf };
+module.exports = { createClaimsRouter, statusOf, sendClaimMail };

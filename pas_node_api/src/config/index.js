@@ -588,6 +588,16 @@ const config = {
       statusSecret: String(process.env.COPYRIGHT_CLAIMS_STATUS_SECRET || '').trim(),
       // Accept needs the reviewer to confirm that the supporting documents were looked at.
       requireEvidenceReviewed: fileConfig.compliance?.claims?.requireEvidenceReviewed !== false,
+      // Accept waits for an approver's email confirmation (claims.js, "Email confirmation"). OFF by default: then accept works as before.
+      // No extra table (kept in the claim row). Needs SENDGRID_API_KEY, COPYRIGHT_CLAIMS_STATUS_SECRET, the approvers and the public address of /api/v1/copyright
+      // (confirmUrlBase, e.g. https://api.example.com/api/v1/copyright), which goes into the email links.
+      emailConfirmation: {
+        // config.json only (no environment override)
+        enabled: fileConfig.compliance?.claims?.emailConfirmation?.enabled === true,
+        recipients: toStringArray(fileConfig.compliance?.claims?.emailConfirmation?.recipients).map((e) => e.trim().toLowerCase()).filter(Boolean),
+        confirmUrlBase: String(fileConfig.compliance?.claims?.emailConfirmation?.confirmUrlBase || '').trim().replace(/\/+$/, ''),
+        expiresHours: boundedInt(fileConfig.compliance?.claims?.emailConfirmation?.expiresHours, 24, 1, 168),
+      },
       attachments: {
         enabled: fileConfig.compliance?.claims?.attachments?.enabled === true,
         baseUrl: String(fileConfig.compliance?.claims?.attachments?.baseUrl || '').trim().replace(/\/+$/, ''),
