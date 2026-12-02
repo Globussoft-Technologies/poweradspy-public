@@ -1948,6 +1948,37 @@ const App = () => {
       ? "Showing what we have — our crawler is still checking for new ads. We'll notify you if anything new shows up."
       : "No ads yet for this — we're crawling now. Usually ready in 15–20 min; we'll notify you the moment new ads come in.";
 
+  // The banner is centered on a fixed point sized to fit before the date/filter buttons; the
+  // Custom Keyword button sits further left, so the banner would cover it. Measure the button and
+  // cap the banner width so its right edge stays 12px clear of it (the banner stays centered).
+  const [bannerAvoidMaxWidth, setBannerAvoidMaxWidth] = useState(null);
+  useEffect(() => {
+    if (!searchBannerVisible) { setBannerAvoidMaxWidth(null); return undefined; }
+    const measure = () => {
+      const banner = searchBannerRef.current;
+      if (!banner) return;
+      const b = banner.getBoundingClientRect();
+      const centerX = b.left + b.width / 2;
+      let limit = null;
+      document.querySelectorAll('[data-custom-keyword-button]').forEach((btn) => {
+        const r = btn.getBoundingClientRect();
+        // Skip hidden copies, ones on another row, and ones left of the banner's center.
+        if (!r.width || r.bottom < b.top || r.top > b.bottom || r.left <= centerX) return;
+        limit = limit == null ? r.left : Math.min(limit, r.left);
+      });
+      setBannerAvoidMaxWidth(limit == null ? null : Math.max(200, Math.floor(2 * (limit - 12 - centerX))));
+    };
+    const raf = window.requestAnimationFrame(measure);
+    // The button appears only after its access check returns, which can land after the banner.
+    const late = window.setTimeout(measure, 800);
+    window.addEventListener('resize', measure);
+    return () => {
+      window.cancelAnimationFrame(raf);
+      window.clearTimeout(late);
+      window.removeEventListener('resize', measure);
+    };
+  }, [searchBannerVisible, searchBannerMessage]);
+
   // Auto-open pricing modal when guest on public landing reaches the end of ads
   useEffect(() => {
     if (!hasMore && guest?.isPublicLanding && ads.length > 0) {
@@ -2809,6 +2840,15 @@ const App = () => {
     const selected = (platform ? [platform] : ui.specificPlatforms) || [];
     armKeywordSearchTrack(query, si, selected);
   }, [clearAiSearchDisplay, guestGuard, dispatch, ui.aiPrompt, ui.searchIn, ui.specificPlatforms, sdui, user, guest, isAuthenticated, _isPublicRoute]);
+
+  // Custom Keyword dialog: a keyword picked there runs a normal keyword search, and the
+  // header must leave Ask AI mode so the search bar shows that keyword. Header only leaves
+  // AI mode on its own for advertiser/domain drill-downs, so bump a counter it watches.
+  const [normalSearchRequest, setNormalSearchRequest] = useState(0);
+  const handleCustomKeywordSearch = useCallback((query, type) => {
+    handleSearch(query, type, undefined, { entryPoint: 'custom_keyword' });
+    setNormalSearchRequest((n) => n + 1);
+  }, [handleSearch]);
 
   // Orchestrates AI search: prompt → DS plan → try each fallback payload
   // (most-specific first) until one returns results → commit that tier's filters
@@ -3863,6 +3903,7 @@ const App = () => {
         onSearch={(query, type, platform) =>
           handleSearch(query, type, platform, { showScraperToast: true })
         }
+        normalSearchRequest={normalSearchRequest}
         onAiSearch={runAiSearch}
         onExitAiSearch={exitAiSearch}
         onClearAiSearch={clearAiSearchFilters}
@@ -4192,6 +4233,7 @@ const App = () => {
             }}
             analyticsAllowed={hasAdAnalyticsAccess}
             onSearch={handleSearch}
+            onCustomKeywordSearch={handleCustomKeywordSearch}
             onOpenAdvertiserProfile={openAdvertiserProfile}
             onOpenKeywordExplorer={openKeywordExplorer}
             onExportAll={handleExportAll}
@@ -4467,6 +4509,10 @@ const App = () => {
             borderColor: 'rgba(51, 82, 150, 0.28)',
             color: '#335296',
             boxShadow: '0 4px 12px rgba(51, 82, 150, 0.14)',
+            // Default (centered) position only: keep clear of the Custom Keyword button.
+            ...(bannerAvoidMaxWidth != null && !headerDropdownShrink && !searchDropdownOpen
+              ? { maxWidth: `min(calc(100vw - 2rem), 580px, ${bannerAvoidMaxWidth}px)` }
+              : {}),
           }}
         >
           <div className="w-6 h-6 shrink-0 rounded-full flex items-center justify-center text-white bg-[#335296] pwa:h-8 pwa:w-8 pwa:bg-white/15" style={isInstalledMobile ? { color: '#ffffff' } : undefined}>

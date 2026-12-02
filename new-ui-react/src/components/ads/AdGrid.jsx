@@ -265,6 +265,7 @@ const AdGrid = ({
   onRecreate,
   onToggleFavourite,
   onSearch,
+  onCustomKeywordSearch,
   onOpenAdvertiserProfile,
   onOpenKeywordExplorer,
   onExportAll,
@@ -1315,6 +1316,7 @@ const AdGrid = ({
           <div>
             <AdFilterBar
               onSearch={onSearch}
+              onCustomKeywordSearch={onCustomKeywordSearch}
               pwaHideControls
               sdui={sdui}
               platformOptions={platformOptions}
@@ -1398,6 +1400,7 @@ const AdGrid = ({
           >
             <AdFilterBar
               onSearch={onSearch}
+              onCustomKeywordSearch={onCustomKeywordSearch}
               pwaTrailing={isInstalledMobile ? (
                 <>
                   {SHOW_TOTAL_ADS_COUNT && adsCount !== null && (

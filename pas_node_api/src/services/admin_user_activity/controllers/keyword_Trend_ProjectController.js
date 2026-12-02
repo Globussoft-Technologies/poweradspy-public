@@ -672,6 +672,9 @@ async function getProjectActivity(req, elastic, logger) {
         else if (method === 'delete_member')          projectType = 'delete_member';
         else if (method === 'export_competitors')     projectType = 'export_competitors';
         else if (method === 'Delete-competitor')      projectType = 'delete_competitor';
+        else if (method === 'Competitor-added')       projectType = 'competitor_added';
+        else if (method === 'Competitor-generation')  projectType = 'competitor_generation';
+        else if (method === 'Competitor-generation-with-country') projectType = 'competitor_generation_with_country';
         else if (s['deleted_Advertisers'])            projectType = 'delete_brand';
         else if (s['monitoring_status'] !== undefined) projectType = 'monitoring_status';
         else if (s['project_name'] && s['competitors']) projectType = 'project_click';
@@ -692,6 +695,7 @@ async function getProjectActivity(req, elastic, logger) {
       let memberName = null;
       let memberEmail = null;
       let exportedCompetitors = null;
+      let countries = null;
 
       if (projectType === 'add_member') {
         memberName = s['member_name'] ?? null;
@@ -704,6 +708,13 @@ async function getProjectActivity(req, elastic, logger) {
       } else if (projectType === 'delete_competitor') {
         if (s['project_name']) brands      = String(s['project_name']);
         if (s['advertiser'])   competitors = Array.isArray(s['advertiser']) ? s['advertiser'].join(', ') : String(s['advertiser']);
+      } else if (projectType === 'competitor_added') {
+        if (s['project_name']) brands      = String(s['project_name']);
+        if (s['advertiser'])   competitors = Array.isArray(s['advertiser']) ? s['advertiser'].join(', ') : String(s['advertiser']);
+      } else if (projectType === 'competitor_generation' || projectType === 'competitor_generation_with_country') {
+        if (s['project_name']) brands      = String(s['project_name']);
+        if (s['competitors'])  competitors = Array.isArray(s['competitors']) ? s['competitors'].join(', ') : String(s['competitors']);
+        if (s['country'])      countries   = Array.isArray(s['country'])     ? s['country'].join(', ')     : String(s['country']);
       } else if (projectType === 'delete_brand') {
         const del = s['deleted_Advertisers'];
         if (del) brands = Array.isArray(del) ? del.join(', ') : String(del);
@@ -735,6 +746,7 @@ async function getProjectActivity(req, elastic, logger) {
         delete_member_name: s['delete_member_name'] ?? null,
         delete_member_email: s['delete_member_email'] ?? null,
         exported_Competitors: exportedCompetitors,
+        countries,
       };
     });
 

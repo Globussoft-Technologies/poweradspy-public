@@ -995,6 +995,7 @@ async function userActivityProject(req, elastic, logger) {
       deleted_Advertisers:   parseArrayField(data.deleted_Advertisers   ?? 'NA'),
       monitoring_status:    data.monitoring_status                      ?? 'NA',
       competitor_platform:  data.competitor_platform                    ?? 'NA',
+      country:              parseArrayField(data.country                ?? 'NA'),
     };
 
     const cleaned = filterNA(insertData);

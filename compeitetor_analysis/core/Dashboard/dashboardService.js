@@ -416,7 +416,10 @@ class DashboardService {
                 generation_status: project.generation_status || "idle",
                 // DS's reason for an empty finished run (null otherwise), so
                 // the UI can explain it after a refresh.
-                generation_message: project.generation_message || null
+                generation_message: project.generation_message || null,
+                // Target countries picked at creation — the frontend uses this to
+                // log project clicks as Competitor-generation-with-country.
+                country: Array.isArray(project.country) ? project.country : []
             }));
 
             if(!projectName || projectName.length === 0) {

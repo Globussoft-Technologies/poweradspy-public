@@ -42,7 +42,7 @@ import PlatformTab from "../shared/PlatformTab";
 import AdFilterBar from "../ads/AdFilterBar";
 import { useNotifications } from "../../hooks/useNotifications";
 import { useImageGenNotifications } from "../../hooks/useImageGenNotifications";
-import { getNetworkContext, trackAdAction } from "../../utils/googleAnalytics";
+import { getNetworkContext, trackAdAction, trackProductEvent } from "../../utils/googleAnalytics";
 import NotificationPopup from "./NotificationPopup";
 import CreditsDropdown from "./CreditsDropdown";
 import { useImageGenCredits } from "../../hooks/useImageGenCredits";
@@ -155,6 +155,9 @@ const Header = ({
   onNotificationSearch,
   onUpgradeClick,
   onSearch,
+  // Bumped by App when a keyword search starts outside the header (Custom Keyword dialog);
+  // the header then leaves Ask AI mode so the bar shows that keyword.
+  normalSearchRequest = 0,
   onAiSearch,
   onExitAiSearch,
   onClearAiSearch,
@@ -319,6 +322,12 @@ const Header = ({
     }
     if (aiMode && externalNormalSearch) setAiMode(false);
   }, [aiMode, aiPrompt, searchIn, searchQuery]);
+
+  // Custom Keyword dialog search (keyword type, which the drill-down check above skips):
+  // leave Ask AI mode; the query-sync effect above then shows the committed keyword.
+  useEffect(() => {
+    if (normalSearchRequest > 0) setAiMode(false);
+  }, [normalSearchRequest]);
 
   const isGuestMode = !!guest?.isRestricted; // true only for non-logged-in guests
   const [switchingToOldPAS, setSwitchingToOldPAS] = useState(false);
@@ -1287,6 +1296,7 @@ const Header = ({
             >
               <AdFilterBar
                 onSearch={onSearch}
+                onCustomKeywordSearch={onSearch && ((keyword, type) => { setAiMode(false); onSearch(keyword, type); })}
                 sdui={sdui}
                 platformOptions={platformOptions}
                 specificPlatforms={specificPlatforms}
@@ -1620,6 +1630,7 @@ const Header = ({
               href={import.meta.env.VITE_BOOK_DEMO_URL || "https://poweradspy.com/book-a-demo/"}
               target="_blank"
               rel="noopener noreferrer"
+              onClick={() => trackProductEvent('profile_menu_click', { action_name: 'book_a_demo', entry_point: 'profile_menu' })}
               className="group w-full flex items-center gap-2 px-3 py-2 text-xs text-theme-text hover:bg-[#6b99ff]/10 hover:text-[#6b99ff] transition-all duration-300"
             >
               <CalendarCheck size={14} className="text-[#6b99ff] group-hover:scale-110 transition-transform" />
@@ -1631,6 +1642,7 @@ const Header = ({
               href={import.meta.env.VITE_WHATSAPP_URL || "https://api.whatsapp.com/send/?phone=919538024894&text&type=phone_number&app_absent=0"}
               target="_blank"
               rel="noopener noreferrer"
+              onClick={() => trackProductEvent('profile_menu_click', { action_name: 'whatsapp', entry_point: 'profile_menu' })}
               className="group w-full flex items-center gap-2 px-3 py-2 text-xs text-theme-text hover:bg-[#25D366]/10 hover:text-[#25D366] transition-all duration-300"
             >
               <img src={whatsappLogo} alt="WhatsApp" className="w-[14px] h-[14px] object-contain group-hover:scale-110 group-hover:rotate-12 transition-transform duration-300" />
@@ -1642,6 +1654,7 @@ const Header = ({
               href={import.meta.env.VITE_YOUTUBE_TUTORIALS_URL || "https://www.youtube.com/channel/UC_xUdtiMeUAbuN5LLVyK_Qw"}
               target="_blank"
               rel="noopener noreferrer"
+              onClick={() => trackProductEvent('profile_menu_click', { action_name: 'watch_tutorials', entry_point: 'profile_menu' })}
               className="group w-full flex items-center gap-2 px-3 py-2 text-xs text-theme-text hover:bg-[#FF0000]/10 hover:text-[#FF0000] transition-all duration-300"
             >
               <svg viewBox="0 0 24 24" className="w-[14px] h-[14px] shrink-0 group-hover:scale-110 transition-transform" aria-hidden="true">
@@ -1655,6 +1668,7 @@ const Header = ({
               href="https://x.com/intent/post?url=https%3A%2F%2Fapp.poweradspy.com%2Ffacebook%2Flanding%3Fadvertiser%2Famazon&via=PowerAdSpy&text=Spy%20on%20All%20Facebook%20Ads%20by%20%20using%20this%20awesome%20tool%20-%20%40poweradspy%2C%20try%20it%20out%20for%20%241%20-%20www.poweradspy.com%2C%20Check%20the%20ads%20here%20-"
               target="_blank"
               rel="noopener noreferrer"
+              onClick={() => trackProductEvent('profile_menu_click', { action_name: 'share_twitter', entry_point: 'profile_menu' })}
               className="group w-full flex items-center gap-2 px-3 py-2 text-xs text-theme-text hover:bg-[#1da1f2]/10 hover:text-[#1da1f2] dark:hover:bg-[#1da1f2]/15 dark:hover:text-[#1da1f2] transition-all duration-300"
             >
               <svg viewBox="0 0 24 24" className="w-[14px] h-[14px] shrink-0 group-hover:scale-110 transition-transform" aria-hidden="true">

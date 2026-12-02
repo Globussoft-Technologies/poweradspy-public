@@ -13,6 +13,7 @@ import {
   replaceAiFilters,
 } from "../../utils/aiQuickFilterPresets";
 import { downloadCustomKeywordSample, uploadCustomKeywordsFile, fetchMyCustomKeywords, getCustomKeywordAccess } from "../../services/api";
+import { trackProductEvent, getNetworkContext } from "../../utils/googleAnalytics";
 
 // Maps SDUI sort labels/values to the stable Plan Control/legacy access ID.
 const SORT_TO_PLAN_ACCESS_ID = {
@@ -390,6 +391,8 @@ const AdFilterBar = ({
   onAdTypeRestricted,
   onAiFilterRestricted,
   onSearch,
+  // Custom Keyword dialog picks: also take the header out of Ask AI mode (falls back to onSearch).
+  onCustomKeywordSearch,
   className = "",
   showAiToggleOnMobile = true,
   showPlatformsOnMobile = true,
@@ -867,6 +870,7 @@ const AdFilterBar = ({
             type="button"
             title="Custom Keyword"
             aria-label="Custom Keyword"
+            data-custom-keyword-button=""
             onClick={() => {
               if (guest?.showGuestWarning("Please login to use custom keywords")) return;
               setShowCustomKeywords(true);
@@ -879,7 +883,7 @@ const AdFilterBar = ({
         {showCustomKeywords && (
           <CustomKeywordDialog
             onClose={() => setShowCustomKeywords(false)}
-            onSearch={onSearch && ((keyword, type) => { onSearch(keyword, type); setShowCustomKeywords(false); })}
+            onSearch={(onCustomKeywordSearch || onSearch) && ((keyword, type) => { (onCustomKeywordSearch || onSearch)(keyword, type); setShowCustomKeywords(false); })}
           />
         )}
         <AdDateDropdown onDateChange={onDateChange} filterValues={sdui?.filterValues} isTikTok={specificPlatforms.length === 1 && specificPlatforms[0]?.toLowerCase() === "tiktok"} isAdmobOnly={isAdmobOnly} disableTooltips={disableTooltips} isChatgptOnly={isChatgptOnly} isFilterRestricted={isFilterRestricted} onRestricted={onDateRestricted} />
@@ -1021,7 +1025,7 @@ const AdFilterBar = ({
                   const hasNestedDirections = directionOptions.length > 0;
                   const isExpanded = expandedSortValue === tabValue;
                   const selectedDirection = sdui.sortDirection || "desc";
-                  const applySort = (direction = selectedDirection) => {
+                  const applySort = (direction = selectedDirection, directionLabel) => {
                     if (guest?.showGuestWarning("Please login to change sorting")) return;
                     const planAccessId = resolveSortPlanAccessId(tabLabel, tabValue);
                     if (planAccessId && isFilterRestricted?.(planAccessId)) {
@@ -1029,8 +1033,27 @@ const AdFilterBar = ({
                       return;
                     }
                     setActiveTab(tabLabel);
-                    sdui.setSortBy(tabValue);
+                    // GA4 filter_applied → e.g. all_sorting_ad_seen_date_newest_first
+                    sdui.setSortBy(
+                      tabValue,
+                      `${tabLabel} (${directionLabel || (direction === "asc" ? "Low to High" : "High to Low")})`,
+                    );
                     sdui.setSortDirection?.(direction);
+                    // GA4: one event per sort choice, with its direction. The generic
+                    // filter_applied (from setSortBy) has no sort name/direction and
+                    // skips direction-only changes (e.g. Newest → Oldest First).
+                    const sortNameSlug = String(tabLabel).trim().toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/^_+|_+$/g, "");
+                    trackProductEvent("sort_applied", {
+                      sort_name: sortNameSlug,
+                      sort_label: String(tabLabel),
+                      sort_direction: direction,
+                      sort_direction_label: directionLabel || (direction === "asc" ? "Low to High" : "High to Low"),
+                      sort_option: `${sortNameSlug}_${direction}`,
+                      entry_point: "sort_dropdown",
+                      feature_name: "ad_sorting",
+                      ...getNetworkContext(specificPlatforms),
+                      request_context: "search",
+                    });
                     setShowMoreTabs(false);
                   };
                   return (
@@ -1068,7 +1091,7 @@ const AdFilterBar = ({
                               <button
                                 key={direction?._id || `${tabValue}-${directionValue}`}
                                 type="button"
-                                onClick={() => applySort(directionValue)}
+                                onClick={() => applySort(directionValue, direction?.label)}
                                 className="flex w-full items-center justify-between gap-3 px-7 py-1.5 text-left text-[12px] font-medium text-theme-text-secondary transition-colors hover:bg-theme-text/[0.05] hover:text-theme-text"
                               >
                                 <span>{direction?.label || (directionValue === "asc" ? "Low to High" : "High to Low")}</span>

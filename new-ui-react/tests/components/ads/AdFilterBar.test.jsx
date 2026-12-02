@@ -649,7 +649,7 @@ describe("AdFilterBar > sort dropdown", () => {
     fireEvent.click(getByTestId("sliders-ic").closest("button"));
     fireEvent.click(getByText("ad running days"));
     expect(setActiveTab).toHaveBeenCalledWith("ad running days");
-    expect(setSortBy).toHaveBeenCalledWith("ad_running_days");
+    expect(setSortBy).toHaveBeenCalledWith("ad_running_days", expect.stringMatching(/^ad running days \(/));
   });
   it("opens nested direction choices and applies low-to-high", () => {
     const setSortBy = vi.fn();
@@ -671,7 +671,7 @@ describe("AdFilterBar > sort dropdown", () => {
     fireEvent.click(getByTestId("sliders-ic").closest("button"));
     fireEvent.click(getByText("Impressions"));
     fireEvent.click(getByText("Low to High"));
-    expect(setSortBy).toHaveBeenCalledWith("impressions");
+    expect(setSortBy).toHaveBeenCalledWith("impressions", "Impressions (Low to High)");
     expect(setSortDirection).toHaveBeenCalledWith("asc");
   });
   it("tab click blocked by guest restriction", () => {

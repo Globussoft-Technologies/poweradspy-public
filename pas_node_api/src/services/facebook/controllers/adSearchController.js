@@ -516,7 +516,7 @@ async function searchAds(req, db, logger) {
     sortField: sort.field,
     query: JSON.stringify(esParams.body.query)
   });
-
+  // console.log(JSON.stringify(esParams, null, 2));
   try {
     const result = await db.elastic.search(esParams);
     logger.debug('ES Search Result', { 

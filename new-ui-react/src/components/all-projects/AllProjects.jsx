@@ -1626,7 +1626,6 @@ const AllProjects = ({ onSearch, onNavigateToAds, onRecentActivityClick, onCount
       setIsCountryAccordionOpen(false);
       setMaxCompetitors("15");
       setViewState(4);
-      trackProjectEvent('Project-click', { project_name: normalizedAdvertiser });
 
       // 🚀 TRIGGER STORAGE & BACKGROUND SYNC — matches Laravel:
       // 1. Call get-store-process-competitors
@@ -1640,6 +1639,17 @@ const AllProjects = ({ onSearch, onNavigateToAds, onRecentActivityClick, onCount
           feature_name: 'competitor_generation',
           request_context: 'project',
         });
+        // Separate event only when the user restricted generation to one or
+        // more Target Countries. GA4 caps parameter values at 100 chars.
+        if (selectedCountryNames.length > 0) {
+          trackProductEvent('competitor_gen_with_country', {
+            entry_point: 'projects',
+            feature_name: 'competitor_generation',
+            request_context: 'project',
+            country: selectedCountryNames.join(',').slice(0, 100),
+            country_count: selectedCountryNames.length,
+          });
+        }
       }
       if (!exceeded) {
         try {
@@ -1848,14 +1858,23 @@ const AllProjects = ({ onSearch, onNavigateToAds, onRecentActivityClick, onCount
 
     // Check if we've already loaded this project's competitors
     const targetProj = projects.find((p) => p.id === id);
+    // Project click is logged as competitor generation — split by whether the
+    // project was generated with target countries.
+    const projectCountries = Array.isArray(targetProj?.country)
+      ? targetProj.country.filter(Boolean)
+      : [];
+    const projectEventMethod = projectCountries.length > 0
+      ? 'Competitor-generation-with-country'
+      : 'Competitor-generation';
     if (
       targetProj &&
       targetProj.competitors &&
       targetProj.competitors.length > 0
     ) {
-      trackProjectEvent('Project-click', {
+      trackProjectEvent(projectEventMethod, {
         project_name: advertiserName ?? 'NA',
         competitors: targetProj.competitors.map((c) => c.name),
+        ...(projectCountries.length > 0 ? { country: projectCountries } : {}),
       });
       return; // Already fetched
     }
@@ -1914,9 +1933,10 @@ const AllProjects = ({ onSearch, onNavigateToAds, onRecentActivityClick, onCount
             ),
           );
 
-          trackProjectEvent('Project-click', {
+          trackProjectEvent(projectEventMethod, {
             project_name: advertiserName ?? 'NA',
             competitors: remoteCompetitors.map((c) => c.name),
+            ...(projectCountries.length > 0 ? { country: projectCountries } : {}),
           });
 
           let useBatchHydration = false;
@@ -2384,7 +2404,7 @@ const AllProjects = ({ onSearch, onNavigateToAds, onRecentActivityClick, onCount
           request_context: 'project',
         });
       }
-      trackProjectEvent('Competitor-comparison', { project_name: activeProject?.advertiser ?? 'NA', advertiser: name });
+      trackProjectEvent('Competitor-added', { project_name: activeProject?.advertiser ?? 'NA', advertiser: name });
 
       setShowAddCompetitorModal(false);
       setManualCompName("");

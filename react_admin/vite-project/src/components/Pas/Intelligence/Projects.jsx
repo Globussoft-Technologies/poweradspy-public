@@ -52,6 +52,9 @@ function getAvatarProps(email) {
 const PROJECT_TYPE_LABELS = {
   project_click:          { label: "Project Click",        color: "#6366f1", bg: "#e0e7ff" },
   competitor_comparison:  { label: "Competitor Comparison", color: "#d97706", bg: "#fef3c7" },
+  competitor_added:       { label: "Competitor Added",     color: "#15803d", bg: "#dcfce7" },
+  competitor_generation:  { label: "Competitor Generation", color: "#0369a1", bg: "#e0f2fe" },
+  competitor_generation_with_country: { label: "Competitor Generation (Country)", color: "#0f766e", bg: "#ccfbf1" },
   dashboard:              { label: "Dashboard",            color: "#059669", bg: "#d1fae5" },
   delete_brand:           { label: "Delete Brand",         color: "#dc2626", bg: "#fee2e2" },
   delete_competitor:      { label: "Delete Competitor",    color: "#dc2626", bg: "#fee2e2" },
@@ -173,13 +176,13 @@ const Projects = ({ forceExpand = false, onDataReady }) => {
 
   const renderBody = () => {
     if (loading) return (
-      <tr><td colSpan={8} style={{ padding: "40px 12px", textAlign: "center", color: "#9ca3af", fontSize: "13px" }}>Loading...</td></tr>
+      <tr><td colSpan={9} style={{ padding: "40px 12px", textAlign: "center", color: "#9ca3af", fontSize: "13px" }}>Loading...</td></tr>
     );
     if (error) return (
-      <tr><td colSpan={8} style={{ padding: "40px 12px", textAlign: "center", color: "#ef4444", fontSize: "13px" }}>{error}</td></tr>
+      <tr><td colSpan={9} style={{ padding: "40px 12px", textAlign: "center", color: "#ef4444", fontSize: "13px" }}>{error}</td></tr>
     );
     if (rows.length === 0) return (
-      <tr><td colSpan={8} style={{ padding: "40px 12px", textAlign: "center", color: "#9ca3af", fontSize: "13px" }}>No project activity found.</td></tr>
+      <tr><td colSpan={9} style={{ padding: "40px 12px", textAlign: "center", color: "#9ca3af", fontSize: "13px" }}>No project activity found.</td></tr>
     );
 
     return rows.map((row, i) => {
@@ -232,6 +235,9 @@ const Projects = ({ forceExpand = false, onDataReady }) => {
           </td>
           <td style={{ padding: "10px 12px", verticalAlign: forceExpand ? "top" : "middle", overflow: forceExpand ? "visible" : "hidden" }}>
             <TagList items={row.competitors ? row.competitors.split(', ') : []} bg="#e0e7ff" border="#c7d2fe" color="#4338ca" forceExpand={forceExpand} />
+          </td>
+          <td style={{ padding: "10px 12px", verticalAlign: forceExpand ? "top" : "middle", overflow: forceExpand ? "visible" : "hidden" }}>
+            <TagList items={row.countries ? row.countries.split(', ') : []} bg="#ccfbf1" border="#99f6e4" color="#0f766e" forceExpand={forceExpand} />
           </td>
           <td style={{ padding: "10px 12px", color: "#374151", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", verticalAlign: "middle" }}>
             {memberName}
@@ -314,16 +320,17 @@ const Projects = ({ forceExpand = false, onDataReady }) => {
             <colgroup>
               <col style={{ width: "130px" }} />
               <col style={{ width: "280px" }} />
-              <col style={{ width: "160px" }} />
+              <col style={{ width: "230px" }} />
               <col style={{ width: forceExpand ? "300px" : "180px" }} />
               <col style={{ width: forceExpand ? "350px" : "200px" }} />
+              <col style={{ width: forceExpand ? "250px" : "180px" }} />
               <col style={{ width: "160px" }} />
               <col style={{ width: "240px" }} />
               <col style={{ width: "280px" }} />
             </colgroup>
             <thead>
               <tr style={{ borderBottom: "1px solid #e5e7eb" }}>
-                {["TIMESTAMP", "USER", "TYPE", "BRANDS", "COMPETITORS", "MEMBER NAME", "MEMBER EMAIL", "EXPORTED COMPETITORS"].map((h) => (
+                {["TIMESTAMP", "USER", "TYPE", "BRANDS", "COMPETITORS", "COUNTRIES", "MEMBER NAME", "MEMBER EMAIL", "EXPORTED COMPETITORS"].map((h) => (
                   <th key={h} style={{ padding: "10px 12px", textAlign: "left", fontSize: "11px", fontWeight: 600, color: "#9ca3af", letterSpacing: "0.05em", whiteSpace: "nowrap" }}>
                     {h}
                   </th>

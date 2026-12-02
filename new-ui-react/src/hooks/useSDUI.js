@@ -708,10 +708,12 @@ export function useSDUI() {
     // tab, so a second click — on a different advertiser, same day — was
     // silently untracked because `changed` was false against the leftover
     // value from the first click.
-    const setFilter = useCallback((filterId, value, entryPoint, forceTrack = false) => {
+    // skipTrack: the caller sends its own, more descriptive filter_applied
+    // event (e.g. sorting with the chosen sort label + direction).
+    const setFilter = useCallback((filterId, value, entryPoint, forceTrack = false, skipTrack = false) => {
         const previousValue = filterValuesRef.current?.[filterId];
         const changed = JSON.stringify(previousValue) !== JSON.stringify(value);
-        if (changed || forceTrack) trackAppliedFilter(filterId, value, entryPoint || 'sidebar');
+        if (!skipTrack && (changed || forceTrack)) trackAppliedFilter(filterId, value, entryPoint || 'sidebar');
         setFilterValues(prev => {
             const next = { ...prev, [filterId]: value };
             if (filterId === '_autoSortField') return next;
@@ -1161,7 +1163,12 @@ export function useSDUI() {
         setSelCountries: (v) => setFilter('country_filter', typeof v === 'function' ? v(selCountries) : v),
         sortBy,
         sortDirection,
-        setSortBy: (v) => {
+        // analyticsLabel (optional): the sort as the user sees it, e.g.
+        // "Ad Seen Date (Newest First)". When given, filter_applied is sent as
+        // `<platform>_sorting_<label>` (e.g. all_sorting_ad_seen_date_newest_first)
+        // on every pick — including direction-only changes — instead of the
+        // generic `all_sorting`.
+        setSortBy: (v, analyticsLabel) => {
             const SORT_VALUE_NORMALIZE = {
                 'ad running days': 'running_days',
                 'running longest': 'running_days',
@@ -1173,7 +1180,12 @@ export function useSDUI() {
                 '-domain_reg_date': 'domain_sort',
             };
             const normalized = SORT_VALUE_NORMALIZE[(v || '').toLowerCase().trim()] || v;
-            setFilter('sorting', normalized);
+            if (analyticsLabel) {
+                setFilter('sorting', normalized, undefined, false, true);
+                trackAppliedFilter('sorting', analyticsLabel, 'sort_dropdown', true);
+            } else {
+                setFilter('sorting', normalized);
+            }
         },
         // Sorting direction is toolbar state, not a user filter. Keep it in
         // SDUI storage so a refresh preserves the selected nested sort option.
