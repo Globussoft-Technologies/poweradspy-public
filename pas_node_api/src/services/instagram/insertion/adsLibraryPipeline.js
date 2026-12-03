@@ -281,7 +281,6 @@ async function updatePath(ctx, n, { translation, existingId }) {
       media.uploadVideo(n.image_video_url ?? n.ad_image, adId, NETWORK);
     }
   }
-  await deleteEsDoc(ctx, adId).catch(() => {});
   await indexAd(ctx, adId, n, { instagramAdId: adId, mediaPaths, carryOver, finalImpression: n.impressions_high !== 0 ? Math.round((n.impressions_high + n.impressions_low) / 2) : 0 }).catch((e) => log.warn('ES reindex failed', { error: e.message }));
   api.adgptInsert(buildAdgptPayload(n, { instagramAdId: adId }));
 
@@ -374,21 +373,31 @@ async function indexAd(ctx, adId, n, result) {
   for (const k of Object.keys(carryOver)) if (extra[k] == null) extra[k] = carryOver[k];
 
   const doc = buildSearchMixDoc(LIBRARY_INSERT_COLUMNS, row, { index: ES_INDEX, userCountries, adCountries, extra });
+  // reuse the existing _id so an update overwrites that document; otherwise _id = ad id.
+  // Never index without an _id: ES would create a new document.
   let _id;
-  try { _id = firstHitId(await db.elastic.search(searchIdQuery(ES_INDEX, adId))); } catch { /* ignore */ }
-  await db.elastic.index({ index: doc.index, id: _id || undefined, body: doc.body });
+  try {
+    const found = await db.elastic.search(searchIdQuery(ES_INDEX, adId));
+    if (found?.timed_out || found?._shards?.failed > 0) throw new Error('ES search was incomplete');
+    _id = firstHitId(found);
+  } catch (e) {
+    if (result.carryOver) throw e; // update: skip ES rather than create a second document
+  }
+  await db.elastic.index({ index: doc.index, id: _id || String(adId), body: doc.body });
 }
 
-async function deleteEsDoc(ctx, adId) {
-  const { db } = ctx;
-  if (!db.elastic) return;
-  const _id = firstHitId(await db.elastic.search(searchIdQuery(ES_INDEX, adId)));
-  if (_id) await db.elastic.delete({ index: ES_INDEX, id: _id });
-}
 async function fetchCarryOver(ctx, adId) {
   const { db } = ctx;
   if (!db.elastic) return {};
-  try { return extractCarryOver(await db.elastic.search(searchIdQuery(ES_INDEX, adId)), config.insertion.translationField); } catch { return {}; }
+  try {
+    let found = await db.elastic.search(searchIdQuery(ES_INDEX, adId));
+    if (!firstHitId(found)) {
+      // just inserted, not searchable yet: GET by _id does not wait for a refresh
+      const doc = await db.elastic.get({ index: ES_INDEX, id: String(adId) });
+      found = { hits: { hits: [doc] } };
+    }
+    return extractCarryOver(found, config.insertion.translationField);
+  } catch { return {}; }
 }
 
 // ── helpers ─────────────────────────────────────────────────────────────────────

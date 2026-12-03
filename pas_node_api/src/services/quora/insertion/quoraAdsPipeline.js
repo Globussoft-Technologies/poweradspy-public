@@ -304,7 +304,7 @@ async function insertQuoraAd(sql, db, ad, userId, translationData, ctx) {
       }
 
       // ES indexing after all uploads complete
-      const esResult = await indexQuoraAdEs(db.elastic, adInternalId, sql, ctx, buildEsExtra(ad, translationData));
+      const esResult = await indexQuoraAdEs(db.elastic, adInternalId, sql, ctx, buildEsExtra(ad, translationData), { isNew: true });
       return ok(adInternalId, 'Ad inserted successfully.', {
         es_indexed: esResult,
       });
@@ -521,7 +521,7 @@ function preserveFirstSeen(body, prevSource) {
   }
 }
 
-async function indexQuoraAdEs(elastic, adInternalId, sql, ctx, extra = {}) {
+async function indexQuoraAdEs(elastic, adInternalId, sql, ctx, extra = {}, opts = {}) {
   if (!elastic) return false;
   try {
     const joined = await repo.getJoinedAd(sql, adInternalId);
@@ -531,12 +531,10 @@ async function indexQuoraAdEs(elastic, adInternalId, sql, ctx, extra = {}) {
     const doc = buildSearchMixDoc(QUORA_INSERT_COLUMNS, row, { extra });
     const numericId = String(adInternalId);
 
-    // The whole stack (PHP search, frontend, OCR, landers) locates a quora_search_mix
-    // doc via the quora_ad.id FIELD and keys it by an ES-generated hashed _id. Keep that
-    // identity: reuse an existing hashed doc's _id (overwrite in place → no duplicate),
-    // otherwise mint a new hashed _id; the old numeric-_id docs are converted (write the
-    // hashed doc, then drop the numeric one). ES 9 is typeless, so no mapping type is sent.
-    // Index BEFORE deleting, so a failed write can never leave the ad with zero docs.
+    // The app locates a quora_search_mix doc via the quora_ad.id FIELD. Reuse the _id of the
+    // doc found (older ads keep their ES-generated _id); otherwise _id = quora_ad.id.
+    // Never index without an _id: ES would create a new document. ES 9 is typeless, so no
+    // mapping type is sent. Index BEFORE deleting, so a failed write can never leave the ad with zero docs.
     let hits = [];
     try {
       const found = await elastic.search({
@@ -544,32 +542,36 @@ async function indexQuoraAdEs(elastic, adInternalId, sql, ctx, extra = {}) {
         body: { query: { term: { 'quora_ad.id': adInternalId } } },
         size: 100,
       });
+      if (found?.timed_out || found?._shards?.failed > 0) throw new Error('ES search was incomplete');
       hits = found?.hits?.hits || found?.body?.hits?.hits || [];
     } catch (err) {
-      ctx.log.warn('ES lookup failed; indexing a fresh doc', { error: err.message, adInternalId });
+      // update: skip rather than create a second document. new ad: nothing exists yet, _id = ad id is safe
+      if (!opts.isNew) {
+        ctx.log.warn('ES lookup failed; document not updated', { error: err.message, adInternalId });
+        return false;
+      }
+      ctx.log.warn('ES lookup failed; indexing with _id = ad id', { error: err.message, adInternalId });
     }
 
-    // Reuse an existing HASHED doc (any _id that isn't the bare numeric internal id).
-    const keeper = hits.find((h) => h._id !== numericId);
-
-    let survivorId;
-    if (keeper) {
-      // first_seen is write-once PER SOURCE. This is a FULL re-index (not a partial
-      // update), and buildEsExtra only emits the firstSeenOn<source> for THIS payload's
-      // source — so without carrying them over we'd (a) reset an already-recorded
-      // first_seen and (b) drop the other sources' first_seen entirely. Preserve any
-      // firstSeenOn* already stored on the doc; only fields not yet present take the new
-      // value. last_seen still moves forward (it comes from the SQL row, not from here).
-      preserveFirstSeen(doc.body, keeper._source);
-      await elastic.index({ index: ES_INDEX, id: keeper._id, body: doc.body });
-      survivorId = keeper._id;
-    } else {
-      const res = await elastic.index({ index: ES_INDEX, body: doc.body }); // no id → hashed _id
-      survivorId = res?.body?._id || res?._id;
+    let keeper = hits[0];
+    if (!keeper) {
+      // just written, not searchable yet: GET by _id does not wait for a refresh
+      const got = await elastic.get({ index: ES_INDEX, id: numericId }).catch(() => null);
+      keeper = got?.body?._source ? got.body : got;
     }
 
-    // Now that the survivor is written, drop every other doc for this ad (numeric strays,
-    // extra dups). The survivor is never in `hits` on a fresh insert, and is skipped by id on reuse.
+    // first_seen is write-once PER SOURCE. This is a FULL re-index (not a partial
+    // update), and buildEsExtra only emits the firstSeenOn<source> for THIS payload's
+    // source — so without carrying them over we'd (a) reset an already-recorded
+    // first_seen and (b) drop the other sources' first_seen entirely. Preserve any
+    // firstSeenOn* already stored on the doc; only fields not yet present take the new
+    // value. last_seen still moves forward (it comes from the SQL row, not from here).
+    if (keeper?._source) preserveFirstSeen(doc.body, keeper._source);
+    const survivorId = keeper?._id || numericId;
+    await elastic.index({ index: ES_INDEX, id: survivorId, body: doc.body });
+
+    // Now that the survivor is written, drop every other doc for this ad (extra dups).
+    // The survivor is skipped by id.
     for (const hit of hits) {
       if (hit._id !== survivorId) {
         await elastic.delete({ index: ES_INDEX, id: hit._id }).catch(() => null);

@@ -365,7 +365,6 @@ async function updatePath(ctx, n, { translation, existingId, network }) {
       media.uploadVideo(n.image_video_url ?? n.ad_image, facebookAdId, network);
     }
   }
-  await deleteEsDoc(ctx, facebookAdId).catch(() => {});
   await indexAd(ctx, facebookAdId, n, { facebookAdId, carryOver, mediaPaths }, network).catch((e) => log.warn('ES reindex failed', { error: e.message }));
   api.adgptInsert(buildAdgptPayload(n, { facebookAdId }));
 
@@ -477,16 +476,17 @@ async function indexAd(ctx, facebookAdId, n, result, network) {
   const carryOver = result.carryOver || {};
   for (const k of Object.keys(carryOver)) if (extra[k] == null) extra[k] = carryOver[k];
   const doc = buildSearchMixDoc(LIBRARY_INSERT_COLUMNS, row, { index: ES_INDEX, userCountries, adCountries, extra });
+  // reuse the existing _id so an update overwrites that document; otherwise _id = ad id.
+  // Never index without an _id: ES would create a new document.
   let _id;
-  try { _id = firstHitId(await db.elastic.search(searchIdQuery(ES_INDEX, facebookAdId))); } catch { /* ignore */ }
-  await db.elastic.index({ index: doc.index, id: _id || undefined, body: doc.body });
-}
-
-async function deleteEsDoc(ctx, facebookAdId) {
-  const { db } = ctx;
-  if (!db.elastic) return;
-  const _id = firstHitId(await db.elastic.search(searchIdQuery(ES_INDEX, facebookAdId)));
-  if (_id) await db.elastic.delete({ index: ES_INDEX, id: _id });
+  try {
+    const found = await db.elastic.search(searchIdQuery(ES_INDEX, facebookAdId));
+    if (found?.timed_out || found?._shards?.failed > 0) throw new Error('ES search was incomplete');
+    _id = firstHitId(found);
+  } catch (e) {
+    if (result.carryOver) throw e; // update: skip ES rather than create a second document
+  }
+  await db.elastic.index({ index: doc.index, id: _id || String(facebookAdId), body: doc.body });
 }
 
 /** Read the old ES doc's cron-populated fields to carry over on UPDATE re-index. */
@@ -494,7 +494,12 @@ async function fetchCarryOver(ctx, facebookAdId) {
   const { db } = ctx;
   if (!db.elastic) return {};
   try {
-    const found = await db.elastic.search(searchIdQuery(ES_INDEX, facebookAdId));
+    let found = await db.elastic.search(searchIdQuery(ES_INDEX, facebookAdId));
+    if (!firstHitId(found)) {
+      // just inserted, not searchable yet: GET by _id does not wait for a refresh
+      const doc = await db.elastic.get({ index: ES_INDEX, id: String(facebookAdId) });
+      found = { hits: { hits: [doc] } };
+    }
     return extractCarryOver(found, config.insertion.translationField);
   } catch { return {}; }
 }

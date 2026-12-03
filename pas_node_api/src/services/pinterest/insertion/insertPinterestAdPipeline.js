@@ -417,7 +417,9 @@ async function updatePath(ctx, n, { existingId, network }) {
   if (db.elastic) {
     try {
       const esRes = await db.elastic.search(searchIdQuery(ES_INDEX, adId));
-      const _id = firstHitId(esRes);
+      if (esRes?.timed_out || esRes?._shards?.failed > 0) throw new Error('ES search was incomplete');
+      // not found = just inserted, not searchable yet → its _id is the ad id (404 if not in ES)
+      const _id = firstHitId(esRes) || String(adId);
       if (_id) {
         const esUpdate = {
           'pinterest_ad.last_seen':          n.last_seen,
@@ -502,7 +504,8 @@ async function indexAd(ctx, pinterestAdId, n, result) {
 
   let _id;
   try { const f = await db.elastic.search(searchIdQuery(ES_INDEX, pinterestAdId)); _id = firstHitId(f); } catch { /* ignore */ }
-  await db.elastic.index({ index: doc.index, id: _id || undefined, body: doc.body });
+  // never index without an _id (ES would create a new document): fall back to _id = ad id
+  await db.elastic.index({ index: doc.index, id: _id || String(pinterestAdId), body: doc.body });
 }
 
 // ── Helpers ────────────────────────────────────────────────────────────────────

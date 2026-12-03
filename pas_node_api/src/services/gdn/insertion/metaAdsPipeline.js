@@ -293,7 +293,8 @@ async function indexAd(ctx, gdnAdId, n, { iso, imageUrl }, network) {
   // de-dup: reuse an existing _id if a doc already exists for this ad
   let _id;
   try { _id = firstHitId(await db.elastic.search(searchIdQuery(ES_INDEX, gdnAdId))); } catch { /* ignore */ }
-  await db.elastic.index({ index: doc.index, id: _id || undefined, body: doc.body });
+  // never index without an _id (ES would create a new document): fall back to _id = ad id
+  await db.elastic.index({ index: doc.index, id: _id || String(gdnAdId), body: doc.body });
 }
 
 // ── ES update (UPDATE path) ─────────────────────────────────────────────────────
@@ -303,6 +304,8 @@ async function updateEsDoc(ctx, gdnAdId, n, { translation, cur, network }) {
   const ES_INDEX = db.elastic.indexName || 'gdn_search_mix_v2';
 
   const found = await db.elastic.search(searchIdQuery(ES_INDEX, gdnAdId));
+  // incomplete search: skip ES rather than create a second document
+  if (found?.timed_out || found?._shards?.failed > 0) throw new Error('ES search was incomplete');
   const _id = firstHitId(found);
   const src = firstHitSource(found);
 
@@ -356,7 +359,8 @@ async function updateEsDoc(ctx, gdnAdId, n, { translation, cur, network }) {
       index: ES_INDEX,
       extra: { ...buildEsExtra(n, { iso: null, imageUrl: newNas }), ...docFields },
     });
-    await db.elastic.index({ index: doc.index, body: doc.body });
+    // _id = ad id: if the doc was just inserted and not searchable yet, this overwrites it
+    await db.elastic.index({ index: doc.index, id: String(gdnAdId), body: doc.body });
   }
 }
 
