@@ -672,6 +672,16 @@ async function getProjectActivity(req, elastic, logger) {
         else if (method === 'delete_member')          projectType = 'delete_member';
         else if (method === 'export_competitors')     projectType = 'export_competitors';
         else if (method === 'Delete-competitor')      projectType = 'delete_competitor';
+        // New project methods sent by new-ui-react (AllProjects.jsx):
+        //  - Competitor-added: competitor added via "Add Competitor Manually"
+        //    (project_name = brand, advertiser = added competitor).
+        //  - Competitor-generation / Competitor-generation-with-country: project
+        //    click, split by whether the project was generated with target
+        //    countries (project_name, competitors, country[]).
+        // These MUST be matched by method before the field-based fallbacks
+        // below — otherwise Competitor-added falls into competitor_comparison
+        // (it has `advertiser`) and Competitor-generation into project_click
+        // (it has `project_name` + `competitors`).
         else if (method === 'Competitor-added')       projectType = 'competitor_added';
         else if (method === 'Competitor-generation')  projectType = 'competitor_generation';
         else if (method === 'Competitor-generation-with-country') projectType = 'competitor_generation_with_country';
@@ -695,6 +705,9 @@ async function getProjectActivity(req, elastic, logger) {
       let memberName = null;
       let memberEmail = null;
       let exportedCompetitors = null;
+      // Target countries of a Competitor-generation-with-country event, returned
+      // as a comma-joined string for the admin "COUNTRIES" column (Projects.jsx)
+      // and the PDF export (SearchIntelligence.jsx). Null for every other type.
       let countries = null;
 
       if (projectType === 'add_member') {
@@ -709,9 +722,12 @@ async function getProjectActivity(req, elastic, logger) {
         if (s['project_name']) brands      = String(s['project_name']);
         if (s['advertiser'])   competitors = Array.isArray(s['advertiser']) ? s['advertiser'].join(', ') : String(s['advertiser']);
       } else if (projectType === 'competitor_added') {
+        // Brand lives in project_name (not `brand`) for this event.
         if (s['project_name']) brands      = String(s['project_name']);
         if (s['advertiser'])   competitors = Array.isArray(s['advertiser']) ? s['advertiser'].join(', ') : String(s['advertiser']);
       } else if (projectType === 'competitor_generation' || projectType === 'competitor_generation_with_country') {
+        // Project click → brand, its competitors and (with-country only) the
+        // target countries stored in the `country` array.
         if (s['project_name']) brands      = String(s['project_name']);
         if (s['competitors'])  competitors = Array.isArray(s['competitors']) ? s['competitors'].join(', ') : String(s['competitors']);
         if (s['country'])      countries   = Array.isArray(s['country'])     ? s['country'].join(', ')     : String(s['country']);
@@ -746,7 +762,7 @@ async function getProjectActivity(req, elastic, logger) {
         delete_member_name: s['delete_member_name'] ?? null,
         delete_member_email: s['delete_member_email'] ?? null,
         exported_Competitors: exportedCompetitors,
-        countries,
+        countries,                   // new: COUNTRIES column (null when not applicable)
       };
     });
 

@@ -995,6 +995,9 @@ async function userActivityProject(req, elastic, logger) {
       deleted_Advertisers:   parseArrayField(data.deleted_Advertisers   ?? 'NA'),
       monitoring_status:    data.monitoring_status                      ?? 'NA',
       competitor_platform:  data.competitor_platform                    ?? 'NA',
+      // Target countries of the project (sent only for the
+      // Competitor-generation-with-country project-click event). Stored as an
+      // array like `competitors`; dropped by filterNA when not sent.
       country:              parseArrayField(data.country                ?? 'NA'),
     };
 
