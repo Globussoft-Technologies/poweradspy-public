@@ -685,9 +685,16 @@ export function useSDUI() {
             clearTimeout(filterTrackTimersRef.current[timerKey]);
             filterTrackTimersRef.current[timerKey] = setTimeout(() => {
                 delete filterTrackTimersRef.current[timerKey];
-                // Google Transparency "Platform" uses a fixed filter_name
-                // (e.g. all_platform_transparency_subnetwork); the chosen
-                // option (play, shopping...) goes only in filter_values.
+                // Google Transparency Ads → "Platform" dropdown
+                // (google_transparency_subnetwork) uses a FIXED filter_name:
+                //   <network tab>_<filter label>_transparency_subnetwork
+                //   e.g. all_platform_transparency_subnetwork (All tab)
+                //        google_platform_transparency_subnetwork (Google tab)
+                // The picked option is NOT appended to the name (so GA does not
+                // get one row per option like all_platform_shopping); it is sent
+                // only in `filter_values` (play, search, shopping, youtube...)
+                // because setFilter passes includeValues = true for this filter.
+                // All other filters keep the existing name format below.
                 const isTransparencySubnetwork = filterId === 'google_transparency_subnetwork';
                 trackProductEvent('filter_applied', {
                     filter_name: isTransparencySubnetwork
@@ -719,9 +726,15 @@ export function useSDUI() {
     const setFilter = useCallback((filterId, value, entryPoint, forceTrack = false, skipTrack = false) => {
         const previousValue = filterValuesRef.current?.[filterId];
         const changed = JSON.stringify(previousValue) !== JSON.stringify(value);
-        // Google Transparency "Platform" (subnetwork) is a single-select whose
-        // chosen option (PLAY, SEARCH, YOUTUBE...) is the useful signal — send
-        // the value in GA4, otherwise every pick logs as the same filter_name.
+        // Google Transparency Ads → "Platform" dropdown (google_transparency_subnetwork).
+        // Earlier this filter was tracked WITHOUT values, so GA4 received only
+        // filter_name (e.g. all_platform) and the option the user picked
+        // (PLAY, SEARCH, SHOPPING, YOUTUBE...) was never recorded.
+        // includeValues = true makes trackAppliedFilter send the picked option
+        // in the `filter_values` param (e.g. filter_values: "shopping").
+        // The filter_name itself stays fixed for this filter — see the
+        // isTransparencySubnetwork branch in trackAppliedFilter.
+        // Every other filter keeps includeValues = false (unchanged behaviour).
         const includeValues = filterId === 'google_transparency_subnetwork';
         if (!skipTrack && (changed || forceTrack)) trackAppliedFilter(filterId, value, entryPoint || 'sidebar', includeValues); // skipTrack → caller tracks itself
         setFilterValues(prev => {
