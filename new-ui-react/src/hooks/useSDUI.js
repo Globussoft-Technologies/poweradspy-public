@@ -685,8 +685,14 @@ export function useSDUI() {
             clearTimeout(filterTrackTimersRef.current[timerKey]);
             filterTrackTimersRef.current[timerKey] = setTimeout(() => {
                 delete filterTrackTimersRef.current[timerKey];
+                // Google Transparency "Platform" uses a fixed filter_name
+                // (e.g. all_platform_transparency_subnetwork); the chosen
+                // option (play, shopping...) goes only in filter_values.
+                const isTransparencySubnetwork = filterId === 'google_transparency_subnetwork';
                 trackProductEvent('filter_applied', {
-                    filter_name: `${platformLabel}_${filterLabel}${includeValues && normalizedValues.length
+                    filter_name: isTransparencySubnetwork
+                        ? `${platformLabel}_${filterLabel}_transparency_subnetwork`
+                        : `${platformLabel}_${filterLabel}${includeValues && normalizedValues.length
                         ? `_${normalizedValues.join('_')}`
                         : ''}`,
                     ...(includeValues ? { filter_values: normalizedValues.join(',') } : {}),
@@ -713,7 +719,11 @@ export function useSDUI() {
     const setFilter = useCallback((filterId, value, entryPoint, forceTrack = false, skipTrack = false) => {
         const previousValue = filterValuesRef.current?.[filterId];
         const changed = JSON.stringify(previousValue) !== JSON.stringify(value);
-        if (!skipTrack && (changed || forceTrack)) trackAppliedFilter(filterId, value, entryPoint || 'sidebar'); // skipTrack → caller tracks itself
+        // Google Transparency "Platform" (subnetwork) is a single-select whose
+        // chosen option (PLAY, SEARCH, YOUTUBE...) is the useful signal — send
+        // the value in GA4, otherwise every pick logs as the same filter_name.
+        const includeValues = filterId === 'google_transparency_subnetwork';
+        if (!skipTrack && (changed || forceTrack)) trackAppliedFilter(filterId, value, entryPoint || 'sidebar', includeValues); // skipTrack → caller tracks itself
         setFilterValues(prev => {
             const next = { ...prev, [filterId]: value };
             if (filterId === '_autoSortField') return next;
