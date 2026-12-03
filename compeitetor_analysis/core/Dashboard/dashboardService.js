@@ -419,7 +419,7 @@ class DashboardService {
                 generation_message: project.generation_message || null,
                 // Target countries picked at creation — the frontend uses this to
                 // log project clicks as Competitor-generation-with-country.
-                country: Array.isArray(project.country) ? project.country : []
+                country: Array.isArray(project.country) ? project.country : [] // competitors_request.country (e.g. ["India"]); [] when none
             }));
 
             if(!projectName || projectName.length === 0) {

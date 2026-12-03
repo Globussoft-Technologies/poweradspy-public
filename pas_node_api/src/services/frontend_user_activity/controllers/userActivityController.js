@@ -952,6 +952,18 @@ async function userDetails(req, elastic, logger) {
 /**
  * POST /api/v1/frontend_user_activity/user-activity-project
  * Mirrors PHP userActivityProject() — stores project activity into ES user_activities index.
+ *
+ * Project methods sent by new-ui-react (trackProjectEvent in src/services/api.js)
+ * and what gets stored for each (fields left as 'NA' are dropped by filterNA):
+ *  - Competitor-added                    → project_name (brand), advertiser (competitor added
+ *                                          via "Add Competitor Manually")
+ *  - Competitor-generation               → project_name, competitors[] (project click, project
+ *                                          generated without target countries)
+ *  - Competitor-generation-with-country  → project_name, competitors[], country[] (project
+ *                                          click, project generated with target countries)
+ * The admin panel (admin_user_activity/keyword_Trend_ProjectController.js →
+ * getProjectActivity) maps these methods to the competitor_added /
+ * competitor_generation / competitor_generation_with_country types.
  */
 async function userActivityProject(req, elastic, logger) {
   try {
@@ -981,16 +993,22 @@ async function userActivityProject(req, elastic, logger) {
       userSubscriptionType: data.userSubscriptionType,
       dateTime:             nowTs(),
       date:                 nowDate(),
-      method:               data.method                                 ?? 'NA',
-      brand:                data.brand                                  ?? 'NA',
-      advertiser:           data.advertiser                             ?? 'NA',
-      competitors:          parseArrayField(data.competitors            ?? 'NA'),
+      // e.g. Competitor-added, Competitor-generation,
+      // Competitor-generation-with-country, Dashboard, Delete-competitor …
+      method:               data.method                                 ?? 'NA', // event name sent by the frontend
+      brand:               data.brand                                  ?? 'NA',
+      // Competitor-added: the competitor that was added.
+      advertiser:           data.advertiser                             ?? 'NA', // single competitor (Competitor-added / comparison)
+      // Competitor-generation(-with-country): the project's competitor list.
+      competitors:         parseArrayField(data.competitors            ?? 'NA'), // JSON array string → stored as array
       exported_Competitors: parseArrayField(data.exported_Competitors   ?? 'NA'),
       member_name:          data.member_name                            ?? 'NA',
       member_email:         data.member_email                           ?? 'NA',
       delete_member_name:   data.delete_member_name                     ?? 'NA',
       delete_member_email:  data.delete_member_email                    ?? 'NA',
-      project_name:         data.project_name                           ?? 'NA',
+      // Brand/project the event belongs to (Competitor-added and
+      // Competitor-generation events store the brand here, not in `brand`).
+      project_name:         data.project_name                           ?? 'NA', // brand / project name
       dashboard_Advertisers: parseArrayField(data.dashboard_Advertisers ?? 'NA'),
       deleted_Advertisers:   parseArrayField(data.deleted_Advertisers   ?? 'NA'),
       monitoring_status:    data.monitoring_status                      ?? 'NA',
@@ -998,7 +1016,7 @@ async function userActivityProject(req, elastic, logger) {
       // Target countries of the project (sent only for the
       // Competitor-generation-with-country project-click event). Stored as an
       // array like `competitors`; dropped by filterNA when not sent.
-      country:              parseArrayField(data.country                ?? 'NA'),
+      country:               parseArrayField(data.country                ?? 'NA'), // new: target countries array (with-country only)
     };
 
     const cleaned = filterNA(insertData);

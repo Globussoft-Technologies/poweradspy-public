@@ -52,9 +52,9 @@ function getAvatarProps(email) {
 const PROJECT_TYPE_LABELS = {
   project_click:          { label: "Project Click",        color: "#6366f1", bg: "#e0e7ff" },
   competitor_comparison:  { label: "Competitor Comparison", color: "#d97706", bg: "#fef3c7" },
-  competitor_added:       { label: "Competitor Added",     color: "#15803d", bg: "#dcfce7" },
-  competitor_generation:  { label: "Competitor Generation", color: "#0369a1", bg: "#e0f2fe" },
-  competitor_generation_with_country: { label: "Competitor Generation (Country)", color: "#0f766e", bg: "#ccfbf1" },
+  competitor_added:       { label: "Competitor Added",     color: "#15803d", bg: "#dcfce7" }, // method "Competitor-added" (manual competitor add)
+  competitor_generation:  { label: "Competitor Generation", color: "#0369a1", bg: "#e0f2fe" }, // method "Competitor-generation" (project click, no countries)
+  competitor_generation_with_country: { label: "Competitor Generation (Country)", color: "#0f766e", bg: "#ccfbf1" }, // method "Competitor-generation-with-country"
   dashboard:              { label: "Dashboard",            color: "#059669", bg: "#d1fae5" },
   delete_brand:           { label: "Delete Brand",         color: "#dc2626", bg: "#fee2e2" },
   delete_competitor:      { label: "Delete Competitor",    color: "#dc2626", bg: "#fee2e2" },
@@ -175,6 +175,7 @@ const Projects = ({ forceExpand = false, onDataReady }) => {
   }, [onDataReady]);
 
   const renderBody = () => {
+    // colSpan 9 = all table columns, including the new COUNTRIES column.
     if (loading) return (
       <tr><td colSpan={9} style={{ padding: "40px 12px", textAlign: "center", color: "#9ca3af", fontSize: "13px" }}>Loading...</td></tr>
     );
@@ -236,6 +237,7 @@ const Projects = ({ forceExpand = false, onDataReady }) => {
           <td style={{ padding: "10px 12px", verticalAlign: forceExpand ? "top" : "middle", overflow: forceExpand ? "visible" : "hidden" }}>
             <TagList items={row.competitors ? row.competitors.split(', ') : []} bg="#e0e7ff" border="#c7d2fe" color="#4338ca" forceExpand={forceExpand} />
           </td>
+          {/* COUNTRIES — row.countries comes from the admin API (comma-joined), only set for Competitor Generation (Country) */}
           <td style={{ padding: "10px 12px", verticalAlign: forceExpand ? "top" : "middle", overflow: forceExpand ? "visible" : "hidden" }}>
             <TagList items={row.countries ? row.countries.split(', ') : []} bg="#ccfbf1" border="#99f6e4" color="#0f766e" forceExpand={forceExpand} />
           </td>
@@ -320,9 +322,11 @@ const Projects = ({ forceExpand = false, onDataReady }) => {
             <colgroup>
               <col style={{ width: "130px" }} />
               <col style={{ width: "280px" }} />
+              {/* TYPE — widened from 160px so "Competitor Generation (Country)" isn't cut off */}
               <col style={{ width: "230px" }} />
               <col style={{ width: forceExpand ? "300px" : "180px" }} />
               <col style={{ width: forceExpand ? "350px" : "200px" }} />
+              {/* COUNTRIES (new column) */}
               <col style={{ width: forceExpand ? "250px" : "180px" }} />
               <col style={{ width: "160px" }} />
               <col style={{ width: "240px" }} />
@@ -330,6 +334,7 @@ const Projects = ({ forceExpand = false, onDataReady }) => {
             </colgroup>
             <thead>
               <tr style={{ borderBottom: "1px solid #e5e7eb" }}>
+                {/* COUNTRIES header added after COMPETITORS */}
                 {["TIMESTAMP", "USER", "TYPE", "BRANDS", "COMPETITORS", "COUNTRIES", "MEMBER NAME", "MEMBER EMAIL", "EXPORTED COMPETITORS"].map((h) => (
                   <th key={h} style={{ padding: "10px 12px", textAlign: "left", fontSize: "11px", fontWeight: 600, color: "#9ca3af", letterSpacing: "0.05em", whiteSpace: "nowrap" }}>
                     {h}

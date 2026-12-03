@@ -1626,6 +1626,9 @@ const AllProjects = ({ onSearch, onNavigateToAds, onRecentActivityClick, onCount
       setIsCountryAccordionOpen(false);
       setMaxCompetitors("15");
       setViewState(4);
+      // No user-activity event here any more (was 'Project-click'): it duplicated
+      // the project-click event. Generation is logged on project click as
+      // Competitor-generation / Competitor-generation-with-country (openProject).
 
       // 🚀 TRIGGER STORAGE & BACKGROUND SYNC — matches Laravel:
       // 1. Call get-store-process-competitors
@@ -1641,13 +1644,13 @@ const AllProjects = ({ onSearch, onNavigateToAds, onRecentActivityClick, onCount
         });
         // Separate event only when the user restricted generation to one or
         // more Target Countries. GA4 caps parameter values at 100 chars.
-        if (selectedCountryNames.length > 0) {
-          trackProductEvent('competitor_gen_with_country', {
-            entry_point: 'projects',
-            feature_name: 'competitor_generation',
+        if (selectedCountryNames.length > 0) { // only when Target Countries were picked
+          trackProductEvent('competitor_gen_with_country', { // GA4 event name
+            entry_point: 'projects',                   // fired from the Projects page
+            feature_name: 'competitor_generation',     // same feature as competitors_generated
             request_context: 'project',
-            country: selectedCountryNames.join(',').slice(0, 100),
-            country_count: selectedCountryNames.length,
+            country: selectedCountryNames.join(',').slice(0, 100), // e.g. "India,United States" (GA4 100-char cap)
+            country_count: selectedCountryNames.length,            // how many countries were picked
           });
         }
       }
@@ -1860,21 +1863,21 @@ const AllProjects = ({ onSearch, onNavigateToAds, onRecentActivityClick, onCount
     const targetProj = projects.find((p) => p.id === id);
     // Project click is logged as competitor generation — split by whether the
     // project was generated with target countries.
-    const projectCountries = Array.isArray(targetProj?.country)
-      ? targetProj.country.filter(Boolean)
-      : [];
-    const projectEventMethod = projectCountries.length > 0
-      ? 'Competitor-generation-with-country'
-      : 'Competitor-generation';
+    const projectCountries = Array.isArray(targetProj?.country) // countries saved on the project (from /get-projects)
+      ? targetProj.country.filter(Boolean)                      // drop empty values
+      : [];                                                     // no countries → plain generation
+    const projectEventMethod = projectCountries.length > 0      // method stored in user_activities
+      ? 'Competitor-generation-with-country'                    // project generated with target countries
+      : 'Competitor-generation';                                // project generated without countries
     if (
       targetProj &&
       targetProj.competitors &&
       targetProj.competitors.length > 0
     ) {
-      trackProjectEvent(projectEventMethod, {
+      trackProjectEvent(projectEventMethod, { // was 'Project-click' (competitors already loaded)
         project_name: advertiserName ?? 'NA',
         competitors: targetProj.competitors.map((c) => c.name),
-        ...(projectCountries.length > 0 ? { country: projectCountries } : {}),
+        ...(projectCountries.length > 0 ? { country: projectCountries } : {}), // send countries only when present
       });
       return; // Already fetched
     }
@@ -1933,10 +1936,10 @@ const AllProjects = ({ onSearch, onNavigateToAds, onRecentActivityClick, onCount
             ),
           );
 
-          trackProjectEvent(projectEventMethod, {
+          trackProjectEvent(projectEventMethod, { // was 'Project-click' (competitors just fetched)
             project_name: advertiserName ?? 'NA',
             competitors: remoteCompetitors.map((c) => c.name),
-            ...(projectCountries.length > 0 ? { country: projectCountries } : {}),
+            ...(projectCountries.length > 0 ? { country: projectCountries } : {}), // send countries only when present
           });
 
           let useBatchHydration = false;
@@ -2404,6 +2407,7 @@ const AllProjects = ({ onSearch, onNavigateToAds, onRecentActivityClick, onCount
           request_context: 'project',
         });
       }
+      // Manual "Add Competitor" — was wrongly logged as 'Competitor-comparison'.
       trackProjectEvent('Competitor-added', { project_name: activeProject?.advertiser ?? 'NA', advertiser: name });
 
       setShowAddCompetitorModal(false);

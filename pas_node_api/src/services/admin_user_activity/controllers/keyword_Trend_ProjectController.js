@@ -682,9 +682,9 @@ async function getProjectActivity(req, elastic, logger) {
         // below — otherwise Competitor-added falls into competitor_comparison
         // (it has `advertiser`) and Competitor-generation into project_click
         // (it has `project_name` + `competitors`).
-        else if (method === 'Competitor-added')       projectType = 'competitor_added';
-        else if (method === 'Competitor-generation')  projectType = 'competitor_generation';
-        else if (method === 'Competitor-generation-with-country') projectType = 'competitor_generation_with_country';
+        else if (method === 'Competitor-added')       projectType = 'competitor_added';                    // manual competitor add → "Competitor Added"
+        else if (method === 'Competitor-generation')  projectType = 'competitor_generation';               // project click, no countries → "Competitor Generation"
+        else if (method === 'Competitor-generation-with-country') projectType = 'competitor_generation_with_country'; // project click, with countries → "Competitor Generation (Country)"
         else if (s['deleted_Advertisers'])            projectType = 'delete_brand';
         else if (s['monitoring_status'] !== undefined) projectType = 'monitoring_status';
         else if (s['project_name'] && s['competitors']) projectType = 'project_click';
@@ -708,7 +708,7 @@ async function getProjectActivity(req, elastic, logger) {
       // Target countries of a Competitor-generation-with-country event, returned
       // as a comma-joined string for the admin "COUNTRIES" column (Projects.jsx)
       // and the PDF export (SearchIntelligence.jsx). Null for every other type.
-      let countries = null;
+      let countries = null; // filled only for competitor_generation(_with_country)
 
       if (projectType === 'add_member') {
         memberName = s['member_name'] ?? null;
@@ -723,14 +723,14 @@ async function getProjectActivity(req, elastic, logger) {
         if (s['advertiser'])   competitors = Array.isArray(s['advertiser']) ? s['advertiser'].join(', ') : String(s['advertiser']);
       } else if (projectType === 'competitor_added') {
         // Brand lives in project_name (not `brand`) for this event.
-        if (s['project_name']) brands      = String(s['project_name']);
-        if (s['advertiser'])   competitors = Array.isArray(s['advertiser']) ? s['advertiser'].join(', ') : String(s['advertiser']);
+        if (s['project_name']) brands      = String(s['project_name']); // BRANDS column ← brand the competitor was added to
+        if (s['advertiser'])   competitors = Array.isArray(s['advertiser']) ? s['advertiser'].join(', ') : String(s['advertiser']); // COMPETITORS column ← competitor that was added
       } else if (projectType === 'competitor_generation' || projectType === 'competitor_generation_with_country') {
         // Project click → brand, its competitors and (with-country only) the
         // target countries stored in the `country` array.
-        if (s['project_name']) brands      = String(s['project_name']);
-        if (s['competitors'])  competitors = Array.isArray(s['competitors']) ? s['competitors'].join(', ') : String(s['competitors']);
-        if (s['country'])      countries   = Array.isArray(s['country'])     ? s['country'].join(', ')     : String(s['country']);
+        if (s['project_name']) brands      = String(s['project_name']); // BRANDS column ← clicked project
+        if (s['competitors'])  competitors = Array.isArray(s['competitors']) ? s['competitors'].join(', ') : String(s['competitors']); // COMPETITORS column ← project's competitor list
+        if (s['country'])      countries   = Array.isArray(s['country'])     ? s['country'].join(', ')     : String(s['country']);     // COUNTRIES column ← target countries (with-country only)
       } else if (projectType === 'delete_brand') {
         const del = s['deleted_Advertisers'];
         if (del) brands = Array.isArray(del) ? del.join(', ') : String(del);

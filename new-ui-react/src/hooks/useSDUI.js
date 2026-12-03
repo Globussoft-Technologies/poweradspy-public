@@ -713,7 +713,7 @@ export function useSDUI() {
     const setFilter = useCallback((filterId, value, entryPoint, forceTrack = false, skipTrack = false) => {
         const previousValue = filterValuesRef.current?.[filterId];
         const changed = JSON.stringify(previousValue) !== JSON.stringify(value);
-        if (!skipTrack && (changed || forceTrack)) trackAppliedFilter(filterId, value, entryPoint || 'sidebar');
+        if (!skipTrack && (changed || forceTrack)) trackAppliedFilter(filterId, value, entryPoint || 'sidebar'); // skipTrack → caller tracks itself
         setFilterValues(prev => {
             const next = { ...prev, [filterId]: value };
             if (filterId === '_autoSortField') return next;
@@ -1180,11 +1180,11 @@ export function useSDUI() {
                 '-domain_reg_date': 'domain_sort',
             };
             const normalized = SORT_VALUE_NORMALIZE[(v || '').toLowerCase().trim()] || v;
-            if (analyticsLabel) {
-                setFilter('sorting', normalized, undefined, false, true);
-                trackAppliedFilter('sorting', analyticsLabel, 'sort_dropdown', true);
-            } else {
-                setFilter('sorting', normalized);
+            if (analyticsLabel) { // sort picked from the Sort dropdown (AdFilterBar)
+                setFilter('sorting', normalized, undefined, false, true); // apply the sort, skip the generic "all_sorting" event
+                trackAppliedFilter('sorting', analyticsLabel, 'sort_dropdown', true); // send "<platform>_sorting_<label>" instead
+            } else { // automatic sort changes (reset, AI search, platform fallback)
+                setFilter('sorting', normalized); // unchanged old behaviour
             }
         },
         // Sorting direction is toolbar state, not a user filter. Keep it in

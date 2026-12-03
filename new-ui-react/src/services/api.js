@@ -2486,8 +2486,8 @@ export function trackProjectEvent(method, fields = {}) {
   if (fields.member_email          != null) body.member_email          = fields.member_email;
   if (fields.delete_member_name    != null) body.delete_member_name    = fields.delete_member_name;
   if (fields.delete_member_email   != null) body.delete_member_email   = fields.delete_member_email;
-  if (fields.country               != null) body.country               = fields.country;
-  const ARRAY_KEYS = new Set(['competitors', 'dashboard_Advertisers', 'deleted_Advertisers', 'exported_Competitors', 'country']);
+  if (fields.country               != null) body.country               = fields.country; // target countries (Competitor-generation-with-country)
+  const ARRAY_KEYS = new Set(['competitors', 'dashboard_Advertisers', 'deleted_Advertisers', 'exported_Competitors', 'country']); // 'country' sent as a JSON array like competitors
   const formBody = Object.entries(body)
     .filter(([, v]) => v !== null && v !== undefined)
     .map(([k, v]) => {

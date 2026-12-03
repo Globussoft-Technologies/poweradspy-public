@@ -13,7 +13,7 @@ import {
   replaceAiFilters,
 } from "../../utils/aiQuickFilterPresets";
 import { downloadCustomKeywordSample, uploadCustomKeywordsFile, fetchMyCustomKeywords, getCustomKeywordAccess } from "../../services/api";
-import { trackProductEvent, getNetworkContext } from "../../utils/googleAnalytics";
+import { trackProductEvent, getNetworkContext } from "../../utils/googleAnalytics"; // GA4 helpers for the sort_applied event
 
 // Maps SDUI sort labels/values to the stable Plan Control/legacy access ID.
 const SORT_TO_PLAN_ACCESS_ID = {
@@ -392,7 +392,7 @@ const AdFilterBar = ({
   onAiFilterRestricted,
   onSearch,
   // Custom Keyword dialog picks: also take the header out of Ask AI mode (falls back to onSearch).
-  onCustomKeywordSearch,
+  onCustomKeywordSearch, // optional; from App.jsx (via AdGrid) or Header.jsx
   className = "",
   showAiToggleOnMobile = true,
   showPlatformsOnMobile = true,
@@ -870,6 +870,7 @@ const AdFilterBar = ({
             type="button"
             title="Custom Keyword"
             aria-label="Custom Keyword"
+            // marker App.jsx looks for, to keep the search banner from covering this button
             data-custom-keyword-button=""
             onClick={() => {
               if (guest?.showGuestWarning("Please login to use custom keywords")) return;
@@ -883,6 +884,7 @@ const AdFilterBar = ({
         {showCustomKeywords && (
           <CustomKeywordDialog
             onClose={() => setShowCustomKeywords(false)}
+            // prefer onCustomKeywordSearch (also exits Ask AI mode); fall back to onSearch, then close the dialog
             onSearch={(onCustomKeywordSearch || onSearch) && ((keyword, type) => { (onCustomKeywordSearch || onSearch)(keyword, type); setShowCustomKeywords(false); })}
           />
         )}
@@ -1025,7 +1027,7 @@ const AdFilterBar = ({
                   const hasNestedDirections = directionOptions.length > 0;
                   const isExpanded = expandedSortValue === tabValue;
                   const selectedDirection = sdui.sortDirection || "desc";
-                  const applySort = (direction = selectedDirection, directionLabel) => {
+                  const applySort = (direction = selectedDirection, directionLabel) => { // directionLabel e.g. "Newest First" (nested options only)
                     if (guest?.showGuestWarning("Please login to change sorting")) return;
                     const planAccessId = resolveSortPlanAccessId(tabLabel, tabValue);
                     if (planAccessId && isFilterRestricted?.(planAccessId)) {
@@ -1035,23 +1037,23 @@ const AdFilterBar = ({
                     setActiveTab(tabLabel);
                     // GA4 filter_applied → e.g. all_sorting_ad_seen_date_newest_first
                     sdui.setSortBy(
-                      tabValue,
-                      `${tabLabel} (${directionLabel || (direction === "asc" ? "Low to High" : "High to Low")})`,
+                      tabValue, // sort value applied to the search
+                      `${tabLabel} (${directionLabel || (direction === "asc" ? "Low to High" : "High to Low")})`, // GA4 label, same text as the "Ordered By" chip
                     );
                     sdui.setSortDirection?.(direction);
                     // GA4: one event per sort choice, with its direction. The generic
                     // filter_applied (from setSortBy) has no sort name/direction and
                     // skips direction-only changes (e.g. Newest → Oldest First).
-                    const sortNameSlug = String(tabLabel).trim().toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/^_+|_+$/g, "");
+                    const sortNameSlug = String(tabLabel).trim().toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/^_+|_+$/g, ""); // "Ad Seen Date" → "ad_seen_date"
                     trackProductEvent("sort_applied", {
-                      sort_name: sortNameSlug,
-                      sort_label: String(tabLabel),
-                      sort_direction: direction,
-                      sort_direction_label: directionLabel || (direction === "asc" ? "Low to High" : "High to Low"),
-                      sort_option: `${sortNameSlug}_${direction}`,
+                      sort_name: sortNameSlug,                 // e.g. ad_seen_date
+                      sort_label: String(tabLabel),            // e.g. Ad Seen Date
+                      sort_direction: direction,               // asc | desc
+                      sort_direction_label: directionLabel || (direction === "asc" ? "Low to High" : "High to Low"), // e.g. Newest First
+                      sort_option: `${sortNameSlug}_${direction}`, // e.g. ad_seen_date_desc
                       entry_point: "sort_dropdown",
                       feature_name: "ad_sorting",
-                      ...getNetworkContext(specificPlatforms),
+                      ...getNetworkContext(specificPlatforms), // network / network_scope of the selected platforms
                       request_context: "search",
                     });
                     setShowMoreTabs(false);
@@ -1091,7 +1093,7 @@ const AdFilterBar = ({
                               <button
                                 key={direction?._id || `${tabValue}-${directionValue}`}
                                 type="button"
-                                onClick={() => applySort(directionValue, direction?.label)}
+                                onClick={() => applySort(directionValue, direction?.label)} // pass the direction text for GA4
                                 className="flex w-full items-center justify-between gap-3 px-7 py-1.5 text-left text-[12px] font-medium text-theme-text-secondary transition-colors hover:bg-theme-text/[0.05] hover:text-theme-text"
                               >
                                 <span>{direction?.label || (directionValue === "asc" ? "Low to High" : "High to Low")}</span>

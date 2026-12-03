@@ -644,9 +644,9 @@ async function exportProjectsPDF(data) {
   const PROJECT_TYPE_LABELS = {
     project_click:         { label: "Project Click",        textCol: "#6366f1", bgCol: "#e0e7ff" },
     competitor_comparison: { label: "Competitor Comparison",textCol: "#d97706", bgCol: "#fef3c7" },
-    competitor_added:      { label: "Competitor Added",     textCol: "#15803d", bgCol: "#dcfce7" },
-    competitor_generation: { label: "Competitor Generation", textCol: "#0369a1", bgCol: "#e0f2fe" },
-    competitor_generation_with_country: { label: "Competitor Generation (Country)", textCol: "#0f766e", bgCol: "#ccfbf1" },
+    competitor_added:      { label: "Competitor Added",     textCol: "#15803d", bgCol: "#dcfce7" }, // PDF pill for "Competitor-added"
+    competitor_generation: { label: "Competitor Generation", textCol: "#0369a1", bgCol: "#e0f2fe" }, // PDF pill for "Competitor-generation"
+    competitor_generation_with_country: { label: "Competitor Generation (Country)", textCol: "#0f766e", bgCol: "#ccfbf1" }, // PDF pill for "Competitor-generation-with-country"
     dashboard:             { label: "Dashboard",            textCol: "#059669", bgCol: "#d1fae5" },
     delete_brand:          { label: "Delete Brand",         textCol: "#dc2626", bgCol: "#fee2e2" },
     delete_competitor:     { label: "Delete Competitor",    textCol: "#dc2626", bgCol: "#fee2e2" },
@@ -658,10 +658,10 @@ async function exportProjectsPDF(data) {
   };
 
   // Columns: TIMESTAMP | USER | TYPE | BRANDS | COMPETITORS | COUNTRIES | MEMBER NAME | MEMBER EMAIL | EXPORTED COMPETITORS
-  const COL_W = [70, 105, 110, 80, 95, 85, 80, 95, 0];
-  COL_W[8] = availW - COL_W.reduce((s, v) => s + v, 0);
+  const COL_W = [70, 105, 110, 80, 95, 85, 80, 95, 0]; // 9 widths; index 5 = COUNTRIES (new), TYPE widened to 110
+  COL_W[8] = availW - COL_W.reduce((s, v) => s + v, 0); // last column (EXPORTED COMPETITORS) takes the remaining width
   const COL_X = COL_W.reduce((acc, w, i) => { acc.push(i===0 ? MARGIN : acc[i-1]+COL_W[i-1]); return acc; }, []);
-  const HEADERS = ["TIMESTAMP", "USER", "TYPE", "BRANDS", "COMPETITORS", "COUNTRIES", "MEMBER NAME", "MEMBER EMAIL", "EXPORTED COMPETITORS"];
+  const HEADERS = ["TIMESTAMP", "USER", "TYPE", "BRANDS", "COMPETITORS", "COUNTRIES", "MEMBER NAME", "MEMBER EMAIL", "EXPORTED COMPETITORS"]; // COUNTRIES added after COMPETITORS
   const HEAD_H = 22; const MIN_ROW_H = 28; const TAG_ROW_H = 15; const TAG_GAP = 3;
 
   ensureSpace(HEAD_H + MIN_ROW_H);
@@ -674,8 +674,8 @@ async function exportProjectsPDF(data) {
   rows.forEach((row, idx) => {
     const brands = row.brands ? row.brands.split(', ').filter(Boolean) : [];
     const competitors = row.competitors ? row.competitors.split(', ').filter(Boolean) : [];
-    const countries = row.countries ? row.countries.split(', ').filter(Boolean) : [];
-    const maxTags = Math.max(brands.length, competitors.length, countries.length, 1);
+    const countries = row.countries ? row.countries.split(', ').filter(Boolean) : []; // comma-joined string from the admin API → list
+    const maxTags = Math.max(brands.length, competitors.length, countries.length, 1); // row height fits the tallest tag column, incl. countries
     const tagsH = maxTags * (TAG_ROW_H + TAG_GAP) - TAG_GAP + 8;
     const thisRowH = Math.max(MIN_ROW_H, tagsH);
     ensureSpace(thisRowH);
@@ -737,12 +737,12 @@ async function exportProjectsPDF(data) {
     }
 
     // COUNTRIES stacked
-    const countryTop = curY + (thisRowH - (countries.length||1) * (TAG_ROW_H+TAG_GAP) + TAG_GAP) / 2;
-    if (countries.length === 0) {
+    const countryTop = curY + (thisRowH - (countries.length||1) * (TAG_ROW_H+TAG_GAP) + TAG_GAP) / 2; // vertically centre the pill stack
+    if (countries.length === 0) { // no countries → grey "-"
       pdf.setFont("helvetica","normal"); pdf.setFontSize(8); pdf.setTextColor(156,163,175);
-      pdf.text("-", COL_X[5]+4, textBaseY);
+      pdf.text("-", COL_X[5]+4, textBaseY); // column 5 = COUNTRIES
     } else {
-      countries.forEach((ct, cti) => {
+      countries.forEach((ct, cti) => { // one teal pill per country
         drawPill(pdf, pdfSafe(ct), COL_X[5]+4, countryTop + cti*(TAG_ROW_H+TAG_GAP), TAG_ROW_H, "#ccfbf1", "#0f766e", 7, COL_W[5]-8);
       });
     }
@@ -755,7 +755,7 @@ async function exportProjectsPDF(data) {
       memberName = row.delete_member_name ?? "-";
     }
     pdf.setFont("helvetica","normal"); pdf.setFontSize(8); pdf.setTextColor(17,24,39);
-    clippedText(pdf, pdfSafe(memberName), COL_X[6]+4, textBaseY, COL_W[6]-8);
+    clippedText(pdf, pdfSafe(memberName), COL_X[6]+4, textBaseY, COL_W[6]-8); // shifted 5 → 6 (COUNTRIES inserted)
 
     // MEMBER EMAIL
     let memberEmail = "-";
@@ -765,7 +765,7 @@ async function exportProjectsPDF(data) {
       memberEmail = row.delete_member_email ?? "-";
     }
     pdf.setFont("helvetica","normal"); pdf.setFontSize(8); pdf.setTextColor(17,24,39);
-    clippedText(pdf, pdfSafe(memberEmail), COL_X[7]+4, textBaseY, COL_W[7]-8);
+    clippedText(pdf, pdfSafe(memberEmail), COL_X[7]+4, textBaseY, COL_W[7]-8); // shifted 6 → 7 (COUNTRIES inserted)
 
     // EXPORTED COMPETITORS
     const exportedComps = (row.project_type === "export_competitors" && row.exported_Competitors)
@@ -774,10 +774,10 @@ async function exportProjectsPDF(data) {
     const exCompTop = curY + (thisRowH - (exportedComps.length||1) * (TAG_ROW_H+TAG_GAP) + TAG_GAP) / 2;
     if (exportedComps.length === 0) {
       pdf.setFont("helvetica","normal"); pdf.setFontSize(8); pdf.setTextColor(156,163,175);
-      pdf.text("-", COL_X[8]+4, textBaseY);
+      pdf.text("-", COL_X[8]+4, textBaseY); // shifted 7 → 8 (COUNTRIES inserted)
     } else {
       exportedComps.forEach((ec, eci) => {
-        drawPill(pdf, pdfSafe(ec), COL_X[8]+4, exCompTop + eci*(TAG_ROW_H+TAG_GAP), TAG_ROW_H, "#dbeafe", "#0c4a6e", 7, COL_W[8]-8);
+        drawPill(pdf, pdfSafe(ec), COL_X[8]+4, exCompTop + eci*(TAG_ROW_H+TAG_GAP), TAG_ROW_H, "#dbeafe", "#0c4a6e", 7, COL_W[8]-8); // shifted 7 → 8
       });
     }
 

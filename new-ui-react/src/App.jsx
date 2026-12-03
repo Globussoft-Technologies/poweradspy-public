@@ -1951,33 +1951,33 @@ const App = () => {
   // The banner is centered on a fixed point sized to fit before the date/filter buttons; the
   // Custom Keyword button sits further left, so the banner would cover it. Measure the button and
   // cap the banner width so its right edge stays 12px clear of it (the banner stays centered).
-  const [bannerAvoidMaxWidth, setBannerAvoidMaxWidth] = useState(null);
+  const [bannerAvoidMaxWidth, setBannerAvoidMaxWidth] = useState(null); // max banner width in px; null = no cap
   useEffect(() => {
-    if (!searchBannerVisible) { setBannerAvoidMaxWidth(null); return undefined; }
+    if (!searchBannerVisible) { setBannerAvoidMaxWidth(null); return undefined; } // banner hidden → remove the cap
     const measure = () => {
-      const banner = searchBannerRef.current;
-      if (!banner) return;
-      const b = banner.getBoundingClientRect();
-      const centerX = b.left + b.width / 2;
-      let limit = null;
-      document.querySelectorAll('[data-custom-keyword-button]').forEach((btn) => {
+      const banner = searchBannerRef.current; // the search banner element
+      if (!banner) return;                     // not rendered yet
+      const b = banner.getBoundingClientRect(); // banner position on screen
+      const centerX = b.left + b.width / 2;     // banner stays centred on this x
+      let limit = null;                         // left edge of the nearest Custom Keyword button
+      document.querySelectorAll('[data-custom-keyword-button]').forEach((btn) => { // every Custom Keyword button
         const r = btn.getBoundingClientRect();
         // Skip hidden copies, ones on another row, and ones left of the banner's center.
         if (!r.width || r.bottom < b.top || r.top > b.bottom || r.left <= centerX) return;
-        limit = limit == null ? r.left : Math.min(limit, r.left);
+        limit = limit == null ? r.left : Math.min(limit, r.left); // keep the closest one
       });
-      setBannerAvoidMaxWidth(limit == null ? null : Math.max(200, Math.floor(2 * (limit - 12 - centerX))));
+      setBannerAvoidMaxWidth(limit == null ? null : Math.max(200, Math.floor(2 * (limit - 12 - centerX)))); // width that ends 12px before the button (min 200px)
     };
-    const raf = window.requestAnimationFrame(measure);
+    const raf = window.requestAnimationFrame(measure); // measure after the next paint
     // The button appears only after its access check returns, which can land after the banner.
-    const late = window.setTimeout(measure, 800);
-    window.addEventListener('resize', measure);
-    return () => {
+    const late = window.setTimeout(measure, 800);    // second measure for the late button
+    window.addEventListener('resize', measure);       // re-measure on window resize
+    return () => {                                    // cleanup on hide / message change
       window.cancelAnimationFrame(raf);
       window.clearTimeout(late);
       window.removeEventListener('resize', measure);
     };
-  }, [searchBannerVisible, searchBannerMessage]);
+  }, [searchBannerVisible, searchBannerMessage]); // re-run when the banner shows or its text changes
 
   // Auto-open pricing modal when guest on public landing reaches the end of ads
   useEffect(() => {
@@ -2844,10 +2844,10 @@ const App = () => {
   // Custom Keyword dialog: a keyword picked there runs a normal keyword search, and the
   // header must leave Ask AI mode so the search bar shows that keyword. Header only leaves
   // AI mode on its own for advertiser/domain drill-downs, so bump a counter it watches.
-  const [normalSearchRequest, setNormalSearchRequest] = useState(0);
+  const [normalSearchRequest, setNormalSearchRequest] = useState(0); // counter Header watches
   const handleCustomKeywordSearch = useCallback((query, type) => {
-    handleSearch(query, type, undefined, { entryPoint: 'custom_keyword' });
-    setNormalSearchRequest((n) => n + 1);
+    handleSearch(query, type, undefined, { entryPoint: 'custom_keyword' }); // normal keyword search, tagged for analytics
+    setNormalSearchRequest((n) => n + 1);                                  // tell Header to leave Ask AI mode
   }, [handleSearch]);
 
   // Orchestrates AI search: prompt → DS plan → try each fallback payload
@@ -3903,6 +3903,7 @@ const App = () => {
         onSearch={(query, type, platform) =>
           handleSearch(query, type, platform, { showScraperToast: true })
         }
+        // bumped by handleCustomKeywordSearch → Header leaves Ask AI mode
         normalSearchRequest={normalSearchRequest}
         onAiSearch={runAiSearch}
         onExitAiSearch={exitAiSearch}
@@ -4233,6 +4234,7 @@ const App = () => {
             }}
             analyticsAllowed={hasAdAnalyticsAccess}
             onSearch={handleSearch}
+            // Custom Keyword dialog search (passed down to AdFilterBar)
             onCustomKeywordSearch={handleCustomKeywordSearch}
             onOpenAdvertiserProfile={openAdvertiserProfile}
             onOpenKeywordExplorer={openKeywordExplorer}
@@ -4510,9 +4512,9 @@ const App = () => {
             color: '#335296',
             boxShadow: '0 4px 12px rgba(51, 82, 150, 0.14)',
             // Default (centered) position only: keep clear of the Custom Keyword button.
-            ...(bannerAvoidMaxWidth != null && !headerDropdownShrink && !searchDropdownOpen
-              ? { maxWidth: `min(calc(100vw - 2rem), 580px, ${bannerAvoidMaxWidth}px)` }
-              : {}),
+            ...(bannerAvoidMaxWidth != null && !headerDropdownShrink && !searchDropdownOpen // only when a cap was measured and the banner is in its default spot
+              ? { maxWidth: `min(calc(100vw - 2rem), 580px, ${bannerAvoidMaxWidth}px)` }   // narrowest of: screen, 580px, measured cap
+              : {}),                                                                        // otherwise keep the normal width
           }}
         >
           <div className="w-6 h-6 shrink-0 rounded-full flex items-center justify-center text-white bg-[#335296] pwa:h-8 pwa:w-8 pwa:bg-white/15" style={isInstalledMobile ? { color: '#ffffff' } : undefined}>

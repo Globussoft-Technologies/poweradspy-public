@@ -265,7 +265,7 @@ const AdGrid = ({
   onRecreate,
   onToggleFavourite,
   onSearch,
-  onCustomKeywordSearch,
+  onCustomKeywordSearch, // from App.jsx: Custom Keyword dialog search (exits Ask AI mode)
   onOpenAdvertiserProfile,
   onOpenKeywordExplorer,
   onExportAll,
@@ -1316,6 +1316,7 @@ const AdGrid = ({
           <div>
             <AdFilterBar
               onSearch={onSearch}
+              // passed through to AdFilterBar's Custom Keyword dialog
               onCustomKeywordSearch={onCustomKeywordSearch}
               pwaHideControls
               sdui={sdui}
@@ -1400,6 +1401,7 @@ const AdGrid = ({
           >
             <AdFilterBar
               onSearch={onSearch}
+              // passed through to AdFilterBar's Custom Keyword dialog
               onCustomKeywordSearch={onCustomKeywordSearch}
               pwaTrailing={isInstalledMobile ? (
                 <>
