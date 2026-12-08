@@ -1802,7 +1802,8 @@ const Header = ({
               <Search size={18} strokeWidth={2.2} className="shrink-0 text-theme-text-muted" />
             )}
             <span
-              className={`min-w-0 flex-1 truncate text-left text-[14px] ${
+              translate="no"
+              className={`notranslate min-w-0 flex-1 truncate text-left text-[14px] ${
                 localQuery ? "text-theme-text" : "text-theme-text-muted"
               }`}
             >

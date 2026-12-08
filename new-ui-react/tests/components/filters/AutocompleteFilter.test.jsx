@@ -76,6 +76,14 @@ describe("AutocompleteFilter > basic input", () => {
     );
     expect(getByPlaceholderText("Find ad")).toBeInTheDocument();
   });
+  it("keeps the controlled placeholder outside Google Translate", () => {
+    const { getByPlaceholderText } = render(
+      <AutocompleteFilter placeholder="Décrivez votre recherche" onChange={() => {}} />,
+    );
+    const input = getByPlaceholderText("Décrivez votre recherche");
+    expect(input).toHaveAttribute("translate", "no");
+    expect(input).toHaveClass("notranslate");
+  });
   it("typing emits onChange", () => {
     const onChange = vi.fn();
     const { getByPlaceholderText } = render(

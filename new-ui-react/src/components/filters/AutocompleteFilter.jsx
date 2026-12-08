@@ -312,6 +312,9 @@ const AutocompleteFilter = ({
       >
         <input
           type="text"
+          // React/i18next owns this value. Google Translate must not rewrite
+          // the placeholder after a language switch and leave mixed-language text.
+          translate="no"
           value={searchQuery}
           onChange={handleInputChange}
           onKeyDown={handleKeyDown}
@@ -328,7 +331,7 @@ const AutocompleteFilter = ({
             setShowSuggestions(false);
           }, 150)}
           placeholder={placeholder || "Search..."}
-          className={`w-full bg-transparent px-3 py-1.5 2xl:py-2 outline-none text-xs 2xl:text-sm placeholder:text-white/60 text-gray-200 ${fullHeight ? "h-full px-3.5 py-0 text-[13.5px]" : ""}`}
+          className={`notranslate w-full bg-transparent px-3 py-1.5 2xl:py-2 outline-none text-xs 2xl:text-sm placeholder:text-white/60 text-gray-200 ${fullHeight ? "h-full px-3.5 py-0 text-[13.5px]" : ""}`}
         />
         <div className="flex items-center gap-1 pr-2">
           {searchQuery.trim().length > 0 && (
