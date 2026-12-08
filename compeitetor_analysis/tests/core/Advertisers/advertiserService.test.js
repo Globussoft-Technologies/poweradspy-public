@@ -171,6 +171,15 @@ describe("advertiserService > getLongestAd + getTopLikes outer catches (lines 13
     const igCall = spies.esClient.server2.search.mock.calls.find(([params]) => params.index === "instagram_search_mix");
     const googleCall = spies.esClient.server3.search.mock.calls.find(([params]) => params.index === "google_ads_data_v2");
 
+    // Image selection must happen in ES before its five-hit limit, not after videos fill it.
+    for (const [platform, call] of [["facebook", fbCall], ["instagram", igCall]]) {
+      expect(call?.[0]?.body?.query?.bool?.filter).toContainEqual({
+        term: { [`${platform}_ad.type.keyword`]: "IMAGE" },
+      });
+      expect(call?.[0]?.body?.size).toBe(5);
+      expect(call?.[0]?.body?.sort).toEqual([{ [`${platform}_ad.days_running`]: "desc" }]);
+    }
+
     expect(fbCall?.[0]?.body?.query?.bool?.filter).toEqual(
       expect.arrayContaining(getDisplayableMediaFilter("facebook")),
     );

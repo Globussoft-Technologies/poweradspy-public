@@ -1566,7 +1566,13 @@ class AdvertiserService {
               // the main search experience.
               const displayableMediaFilter = getDisplayableMediaFilter(platform);
               const displayableFilters = Array.isArray(displayableMediaFilter) ? displayableMediaFilter : [];
-              const creativeImageFilter = platform === "google" ? GOOGLE_CREATIVE_IMAGE_FILTER : [];
+              // Filter before limiting: videos otherwise consume the five slots
+              // and are discarded by both headline and creative-image extraction.
+              const creativeImageFilter = platform === "google"
+                ? GOOGLE_CREATIVE_IMAGE_FILTER
+                : ["facebook", "instagram"].includes(platform)
+                  ? [{ term: { [`${platform}_ad.type.keyword`]: "IMAGE" } }]
+                  : [];
               const params = {
                 index,
                 body: {
