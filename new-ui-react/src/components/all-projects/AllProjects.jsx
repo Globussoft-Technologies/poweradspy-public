@@ -2496,6 +2496,13 @@ const AllProjects = ({ onSearch, onNavigateToAds, onRecentActivityClick, onCount
       }
       showToast(`Project "${advertiserName}" deleted successfully.`);
       trackProjectEvent('Delete-project', { deleted_Advertisers: [advertiserName ?? 'NA'] });
+      // GA4: project (advertiser) deleted — fired only after the API delete succeeds.
+      trackProductEvent('project_deleted', {
+        delete_project: 'success',
+        entry_point: 'projects',
+        feature_name: 'project_management',
+        request_context: 'project',
+      });
     } catch (err) {
       console.error("Failed to delete project:", err);
       showToast("Failed to delete project. Please try again.", "error");

@@ -587,7 +587,16 @@ const SavedAdsPage = ({
         ad={selectedAd}
         sduiConfig={sdui?.config}
         onClose={() => setSelectedAd(null)}
-        isFavourite={selectedAd ? favouriteAdIds.has(Number(selectedAd.adId || selectedAd.id)) : false}
+        isFavourite={(() => {
+          if (!selectedAd) return false;
+          const key = selectedAd.adId || selectedAd.id;
+          // Same rule as the cards: everything listed under the Saved tab is saved,
+          // even when favouriteAdIds hasn't been populated with it (or holds string ids).
+          // Once unsaved here the ad is dropped from `ads`, so the icon clears too.
+          const inSavedTab = activeTab === "favourites" &&
+            ads.some((a) => String(a.adId || a.id) === String(key));
+          return inSavedTab || favouriteAdIds.has(Number(key)) || favouriteAdIds.has(String(key));
+        })()}
         onRecreate={onRecreate}
         isHidden={activeTab === "hidden"}
         isAdvertiserHidden={selectedAd ? selectedAd.hideType === 1 : false}

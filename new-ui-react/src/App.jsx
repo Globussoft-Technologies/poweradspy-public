@@ -4065,6 +4065,11 @@ const App = () => {
                 // though the drill-through itself worked correctly. Same principle
                 // already applied to competitor drill-downs elsewhere in this file.
                 handleSearch(value, kind === 'advertiser' ? 'advertiser' : 'keyword', undefined, { resetFilters: true });
+                // Category/CTA/keyword drills run as a keyword search, which Header
+                // doesn't treat as a drill-down — so if Ask AI mode was on, the bar
+                // kept showing the empty AI prompt instead of the applied term.
+                // Same signal handleCustomKeywordSearch uses to make Header leave AI mode.
+                setNormalSearchRequest((n) => n + 1);
               }}
               allowedPlatforms={intelAccess.networks}
               onNetworkRestricted={() => showUpgradeOrLoginPrompt("Please login to search this network")}
