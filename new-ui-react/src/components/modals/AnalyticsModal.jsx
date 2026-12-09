@@ -610,12 +610,21 @@ const formatPosition = (pos) => {
 // comma-separated list instead of React's default concatenation ("androiddesktop").
 const formatSource = (v) => {
   if (v == null || v === '' || v === '—') return '';
-  if (Array.isArray(v)) return v.filter(Boolean).join(', ');
-  if (typeof v === 'string') {
-    const cleaned = v.split(/[,|]/).map(s => s.trim()).filter(Boolean);
-    return cleaned.length ? cleaned.join(', ') : '';
-  }
-  return String(v);
+  if (!Array.isArray(v) && typeof v !== 'string') return String(v);
+  // Flatten array/string values and dedupe case-insensitively
+  // (e.g. "desktop, ios, Desktop, android" → "desktop, ios, android").
+  const parts = (Array.isArray(v) ? v : [v])
+    .flatMap(item => String(item ?? '').split(/[,|]/))
+    .map(s => s.trim())
+    .filter(Boolean);
+  const seen = new Set();
+  const unique = parts.filter(s => {
+    const key = s.toLowerCase();
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
+  return unique.join(', ');
 };
 
 // Detect marketing platforms from the same URL sources the backend filter uses

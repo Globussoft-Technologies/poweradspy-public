@@ -1430,7 +1430,7 @@ const Header = ({
             >
               <Bell size={18} />
               {(unreadCount + imageGenUnreadCount) > 0 && (
-                <span className="np-badge">
+                <span className="np-badge notranslate" translate="no">
                   {(unreadCount + imageGenUnreadCount) > 9 ? '9+' : (unreadCount + imageGenUnreadCount)}
                 </span>
               )}

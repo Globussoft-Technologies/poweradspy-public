@@ -22,7 +22,7 @@ const TabButton =({ icon, label, active, onClick, badge }) => (
     <span className="relative">
       {icon}
       {badge ? (
-        <span className="absolute -top-1.5 -right-2.5 min-w-[16px] h-4 px-1 flex items-center justify-center rounded-full bg-[#3762c1] text-white text-[9px] font-bold leading-none">
+        <span translate="no" className="notranslate absolute -top-1.5 -right-2.5 min-w-[16px] h-4 px-1 flex items-center justify-center rounded-full bg-[#3762c1] text-white text-[9px] font-bold leading-none">
           {badge > 9 ? "9+" : badge}
         </span>
       ) : null}
