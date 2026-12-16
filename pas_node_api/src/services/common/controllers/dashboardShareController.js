@@ -3,6 +3,7 @@
 const crypto = require('crypto');
 const serviceRegistry = require('../../ServiceRegistry');
 const { searchAllNetworks } = require('./commonSearchController');
+const config = require('../../../config');
 
 const COLLECTION_NAME = 'shared_dashboards';
 let indexEnsured = false;
@@ -287,4 +288,92 @@ async function publicSearch(req, res) {
   }
 }
 
-module.exports = { createDashboardShare, getDashboardShare, guestSearch, publicSearch };
+/**
+ * POST /api/v1/common/dashboard/advertiser-landing-search
+ * No token required — Facebook ads for one advertiser, for the SEO landing page
+ * /facebook/landing/advertiser/{Advertiser--Name}.
+ * Hard cap: config.json advertiserLanding.maxAds (default 30), served in pages of 10.
+ * Page index past the cap returns no data.
+ *
+ * Body: { advertiser, skip }
+ */
+function getAdvertiserLandingMaxAds() {
+  const n = Math.floor(Number(config.advertiserLanding?.maxAds));
+  return Number.isFinite(n) && n > 0 ? n : 30;
+}
+
+async function advertiserLandingSearch(req, res) {
+  const { advertiser, skip = 0 } = req.body || {};
+
+  const name = typeof advertiser === 'string' ? advertiser.trim() : '';
+  if (!name || name.length > 200) {
+    return res.status(400).json({ code: 400, message: 'Valid advertiser is required' });
+  }
+
+  const PAGE_SIZE = 10;
+  const MAX_ADS   = getAdvertiserLandingMaxAds();
+  const MAX_PAGES = Math.ceil(MAX_ADS / PAGE_SIZE);
+  const page      = Math.max(0, Math.floor(Number(skip) || 0));
+
+  if (page >= MAX_PAGES) {
+    return res.status(200).json({
+      code: 200,
+      data: [],
+      meta: { total: {}, guestLimitReached: true, guestMaxAds: MAX_ADS },
+      message: 'Guest limit reached. Please login to view more.',
+    });
+  }
+
+  try {
+    const mockReq = {
+      body: {
+        network: 'facebook',
+        user_id: 281,
+        skip:    page,
+        take:    String(PAGE_SIZE),
+        keyword: 'NA', advertiser: name, domain: 'NA',
+        country: 'NA', type: 'NA', newest_sort: 'newest_sort',
+      },
+      query:      {},
+      headers:    {},
+      planAccess: null,
+      user:       null,
+      ip:         req.ip,
+    };
+
+    let responseData = null;
+    const mockRes = {
+      status: (code) => ({
+        json: (data) => { responseData = { ...data, _statusCode: code }; },
+      }),
+    };
+
+    await searchAllNetworks(mockReq, mockRes);
+
+    if (!responseData) {
+      return res.status(500).json({ code: 500, message: 'Search returned no response' });
+    }
+
+    const statusCode = responseData._statusCode || 200;
+    delete responseData._statusCode;
+
+    // Trim the last page so the total never exceeds MAX_ADS (e.g. 25 → 10 + 10 + 5)
+    const allowedOnPage = MAX_ADS - page * PAGE_SIZE;
+    if (Array.isArray(responseData.data) && responseData.data.length > allowedOnPage) {
+      responseData.data = responseData.data.slice(0, allowedOnPage);
+    }
+
+    if (responseData.meta) {
+      // Limit reached once the last allowed page has been served
+      responseData.meta.guestLimitReached = page + 1 >= MAX_PAGES;
+      responseData.meta.guestMaxAds       = MAX_ADS;
+    }
+
+    return res.status(statusCode).json(responseData);
+  } catch (err) {
+    console.error('Error in advertiser landing search:', err.message);
+    return res.status(500).json({ code: 500, message: 'Failed to perform advertiser landing search' });
+  }
+}
+
+module.exports = { createDashboardShare, getDashboardShare, guestSearch, publicSearch, advertiserLandingSearch };

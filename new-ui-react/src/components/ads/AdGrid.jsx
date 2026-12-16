@@ -245,6 +245,54 @@ export const resolveSortDirectionLabel = (direction, sortTabs = [], sortValue) =
  * Reads sort options from SDUI navbar `sorting` document.
  * Filter chips display currently active filter values from sdui.filterValues.
  */
+// Advertiser landing page: fires onVisible when the end-of-list marker scrolls
+// into view (the guest has scrolled past all allowed ads), and again on every
+// further downward scroll attempt while it stays in view — so the popup comes
+// back after the guest closes it and keeps scrolling at the bottom.
+const GuestLimitTrigger = ({ onVisible, popupOpen }) => {
+  const ref = useRef(null);
+  const visibleRef = useRef(false);
+  const popupOpenRef = useRef(popupOpen);
+  const onVisibleRef = useRef(onVisible);
+  popupOpenRef.current = popupOpen;
+  onVisibleRef.current = onVisible;
+
+  useEffect(() => {
+    if (!ref.current) return;
+    const fire = () => {
+      if (visibleRef.current && !popupOpenRef.current) onVisibleRef.current?.();
+    };
+    const obs = new IntersectionObserver((entries) => {
+      visibleRef.current = !!entries[0]?.isIntersecting;
+      fire();
+    }, { threshold: 0.1 });
+    obs.observe(ref.current);
+
+    const onWheel = (e) => { if (e.deltaY > 0) fire(); };
+    let touchStartY = null;
+    const onTouchStart = (e) => { touchStartY = e.touches?.[0]?.clientY ?? null; };
+    const onTouchMove = (e) => {
+      const y = e.touches?.[0]?.clientY;
+      if (touchStartY != null && y != null && touchStartY - y > 10) fire(); // finger moving up = scrolling down
+    };
+    const onKeyDown = (e) => {
+      if (["ArrowDown", "PageDown", "End", " "].includes(e.key)) fire();
+    };
+    window.addEventListener("wheel", onWheel, { passive: true });
+    window.addEventListener("touchstart", onTouchStart, { passive: true });
+    window.addEventListener("touchmove", onTouchMove, { passive: true });
+    window.addEventListener("keydown", onKeyDown);
+    return () => {
+      obs.disconnect();
+      window.removeEventListener("wheel", onWheel);
+      window.removeEventListener("touchstart", onTouchStart);
+      window.removeEventListener("touchmove", onTouchMove);
+      window.removeEventListener("keydown", onKeyDown);
+    };
+  }, []);
+  return <span ref={ref} aria-hidden="true" style={{ display: "block", width: 1, height: 1 }} />;
+};
+
 const AdGrid = ({
   ads,
   sdui,
@@ -1011,6 +1059,11 @@ const AdGrid = ({
     // Guests may freely open the Ad Detail modal — every gated action inside
     // it (Analytics, Save, Copy Link, Download, Hide/Unhide) is guarded
     // individually via guest?.showGuestWarning at the point of use instead.
+    // Exception: the advertiser landing page locks ad details entirely.
+    if (guest?.advertiserLanding && guest?.isRestricted) {
+      guest?.showGuestWarning?.("Please login to view ad details");
+      return;
+    }
     const network = String(ad?.network || ad?.platform || ad?.badgeNetwork || "unknown")
       .trim()
       .toLowerCase();
@@ -1903,6 +1956,12 @@ const AdGrid = ({
             ) : (
               <span className="text-[11px] text-theme-text-muted">No more ads</span>
             )
+          )}
+          {!hasMore && ads.length > 0 && guest?.advertiserLanding && guest?.isRestricted && (
+            <GuestLimitTrigger
+              popupOpen={!!guest?.showLoginPopup}
+              onVisible={() => guest?.showGuestWarning?.("Please login to see more ads")}
+            />
           )}
         </div>
 

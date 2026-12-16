@@ -1,10 +1,10 @@
 # Intelligence Manifest
 ## Complete Documentation of Intelligence APIs & Logic
-**Last Updated:** 2026-06-26  
+**Last Updated:** 2026-12-09  
 **Service:** admin_user_activity  
 **Status:** Production Ready  
-**Total APIs:** 15 endpoints
-**Latest Change:** Added `users: { $ne: null }` filter to keyword-trends, items-list, summary-stats endpoints
+**Total APIs:** 16 routes (15 GET + `POST /get-all-searches`) + `POST /login`
+**Latest Change:** Synced with code — added missing route/params, `ai_search` activity type, purge task behaviour, corrected defaults & line refs, and documented the react_admin frontend
 
 ---
 
@@ -18,16 +18,20 @@
 7. [Caching Strategy](#caching-strategy)
 8. [Error Handling](#error-handling)
 9. [Performance Considerations](#performance-considerations)
+10. [Frontend — React Admin Panel](#frontend--react-admin-panel)
 
 ---
 
 ## API Routes Summary
 
-All routes are under `/api/v1/admin_user_activity/` prefix and require authentication (except `/login`).
+All routes are under `/api/v1/admin_user_activity/` prefix and require JWT authentication (`authMiddleware`) **except** `/login` and `/purge-old-activities` (the purge route is unauthenticated because it is called by cron).
+
+Routes file: `src/services/admin_user_activity/routes/adminUserActivityRoutes.js`
 
 | # | Endpoint | Method | Controller | Purpose |
 |---|----------|--------|-----------|---------|
-| 1 | `/login` | POST | authMiddleware | User authentication |
+| 1 | `/login` | POST | adminLogin (authController.js) | User authentication (no auth) |
+| 1a | `/get-all-searches` | POST | getAllSearches | Same handler as `GET /intelligence/all-searches` (reads `req.query`); not used by react_admin |
 | 2 | `/intelligence/stats` | GET | getIntelligenceStats | Dashboard statistics & trends |
 | 3 | `/intelligence/top-users` | GET | getTopUsers | Rank users by activity, anomaly detection |
 | 4 | `/intelligence/all-searches` | GET | getAllSearches | Paginated activity search with filters |
@@ -40,7 +44,7 @@ All routes are under `/api/v1/admin_user_activity/` prefix and require authentic
 | 11 | `/intelligence/top-keywords` | GET | getTopKeywords | Top 10 keywords based on search count |
 | 12 | `/intelligence/summary-stats` | GET | getTrendsSummaryStats | Summary statistics for keyword trends |
 | 13 | `/intelligence/items-list` | GET | getItemsList | Unique items (keywords/advertisers/domains) for dropdown |
-| 14 | `/purge-old-activities` | GET | purgeOldActivities | Delete user_activities docs older than 90 days |
+| 14 | `/purge-old-activities` | GET | purgeOldActivities | Delete user_activities docs older than 90 days (**no auth**, cron) |
 | 15 | `/nas-storage` | GET | buildNasReport | NAS capacity & per-network storage breakdown |
 
 ---
@@ -49,7 +53,7 @@ All routes are under `/api/v1/admin_user_activity/` prefix and require authentic
 
 The intelligence system provides comprehensive user activity analytics, search trends, and behavioral insights. It consists of:
 - **3 main intelligence controllers** with 15+ functions
-- **15 API endpoints** for analytics, trends, and ad counting
+- **16 API routes** for analytics, trends, ad counting and maintenance (+ `/login`)
 - **Complex aggregation queries** with multi-level filtering
 - **Real-time scraping history tracking** with MongoDB integration
 - **User anomaly detection** (high-volume flagging)
@@ -63,7 +67,7 @@ The intelligence system provides comprehensive user activity analytics, search t
 ### 1. Intelligence Statistics Dashboard
 **Endpoint:** `GET /api/v1/admin_user_activity/intelligence/stats`  
 **Controller:** `searchIntelligenceController.js::getIntelligenceStats()`  
-**Lines:** 15-189  
+**Lines:** 17-197  
 **Status:** Production Ready
 
 #### Purpose
@@ -131,7 +135,7 @@ Provides key metrics and trends for the main dashboard with comparison to previo
 ### 2. Top Users Rankings
 **Endpoint:** `GET /api/v1/admin_user_activity/intelligence/top-users`  
 **Controller:** `searchIntelligenceController.js::getTopUsers()`  
-**Lines:** 192-340  
+**Lines:** 204-388  
 **Status:** Production Ready
 
 #### Purpose
@@ -200,7 +204,7 @@ Flag if: activity > average * 2.5 AND activity > 300
 ### 3. Activity Search with Complex Filtering
 **Endpoint:** `GET /api/v1/admin_user_activity/intelligence/all-searches`  
 **Controller:** `userActivitySearchController.js::getAllSearches()`  
-**Lines:** 24-363  
+**Lines:** 29-205  
 **Status:** Production Ready
 
 #### Purpose
@@ -268,7 +272,7 @@ Paginated list of all user activity with comprehensive filtering and filter pill
 - `platform`: Exact platform match (facebook, instagram, etc.)
 - `ad_type`: Filter by ad type
 - `country`: User's current country
-- `activity_type`: Category filter (keyword/advertiser/domain/filters/other_activity/sorting_filters)
+- `activity_type`: Category filter, comma-separated for multiple (keyword / advertiser / domain / filters / other_activity / sorting_filters / ai_search). Empty = all types. `keyword`/`advertiser`/`domain` text filters only apply when their type is selected (or no type is selected).
 - `user`, `users`, `exclude_users`: User filtering
 - `page` (optional): 0-based page (default: 0)
 - `size` (optional): Page size (default: 10, max: 100)
@@ -307,7 +311,7 @@ Detects and labels non-search activities:
 ### 4. Filter Options for Autocomplete
 **Endpoint:** `GET /api/v1/admin_user_activity/intelligence/filter-options`  
 **Controller:** `userActivitySearchController.js::getFilterOptions()`  
-**Lines:** 366-443  
+**Lines:** 214-306  
 **Status:** Production Ready
 
 #### Purpose
@@ -349,7 +353,7 @@ Returns unique dropdown options for filter autocompletes (last 90 days data).
 ### 5. Summary Statistics & Breakdowns
 **Endpoint:** `GET /api/v1/admin_user_activity/intelligence/summary`  
 **Controller:** `userActivitySearchController.js::getSummaryStats()`  
-**Lines:** 446-721  
+**Lines:** 312-760  
 **Status:** Production Ready
 
 #### Purpose
@@ -435,7 +439,7 @@ Same as `getAllSearches()`:
 ### 6. Keyword Trends
 **Endpoint:** `GET /api/v1/admin_user_activity/intelligence/keyword-trends`  
 **Controller:** `keyword_Trend_ProjectController.js::getKeywordTrends()`  
-**Lines:** 20-222  
+**Lines:** 20-241 (+ `enrichKeywordsWithAds()` 242-306)  
 **Status:** Production Ready
 
 #### Purpose
@@ -483,7 +487,7 @@ Tracks trending keywords, advertisers, or domains with growth metrics. Only incl
 - **Enrichment:** Fetches ads count from Elasticsearch for each scraping run
 
 #### Query Parameters
-- `type` (optional): "keyword" | "advertiser" | "domain" | "all" (default: keyword)
+- `type` (optional): "keyword" | "advertiser" | "domain" | "all" (default: all)
 - `sort_by` (optional): "createdAt" | "count" | "recent" | "lastSearchedAt" (default: createdAt)
 - `page` (optional): 0-based page number (default: 0)
 - `size` (optional): Page size (default: 10, max: 100)
@@ -522,7 +526,7 @@ Tracks trending keywords, advertisers, or domains with growth metrics. Only incl
 ### 7. Project Activity Tracking
 **Endpoint:** `GET /api/v1/admin_user_activity/intelligence/projects`  
 **Controller:** `keyword_Trend_ProjectController.js::getProjectActivity()`  
-**Lines:** 196-337  
+**Lines:** 567-793  
 **Status:** Production Ready
 
 #### Purpose
@@ -569,7 +573,7 @@ Tracks project-related activities and user interactions.
 - `from_date`, `to_date` (optional): Custom date range
 - `user` (optional): Filter by user email
 - `page` (optional): 0-based page (default: 0)
-- `size` (optional): Page size (default: 20, max: 100)
+- `size` (optional): Page size (default: 10, max: 100)
 
 #### Implementation Details
 - Uses field mapping for nested project activity fields
@@ -582,7 +586,7 @@ Tracks project-related activities and user interactions.
 ### 8. Scraping History
 **Endpoint:** `GET /api/v1/admin_user_activity/intelligence/scraping-history`  
 **Controller:** `searchIntelligenceController.js::getKeywordScrapingHistory()`  
-**Lines:** 722-809  
+**Lines:** 751-826  
 **Status:** Production Ready
 
 #### Purpose
@@ -653,7 +657,7 @@ Returns 30-day scraping history for keywords, advertisers, or domains.
 ### 9. Total Ads Count by Type (NEW)
 **Endpoint:** `GET /api/v1/admin_user_activity/intelligence/total-ads-count`  
 **Controller:** `keyword_Trend_ProjectController.js::getTotalAdsCount()`  
-**Lines:** 199-335  
+**Lines:** 375-555  
 **Status:** Production Ready  
 **Added:** 2026-06-19
 
@@ -720,8 +724,12 @@ With per-platform breakdown for each category.
 - **Type Support:** Keywords (1), Advertisers (2), Domains (3)
 
 #### Query Parameters
-- `type` (required): 1=keyword, 2=advertiser, 3=domain
-- No period parameter needed - always returns both today and all-time
+- `type` (optional, default `1`): 1=keyword, 2=advertiser, 3=domain — any other value returns 400
+- `fetch_ads_count` (optional, default `true`): set to `false` to skip the Elasticsearch ad-count lookup; the response `summary` is then `null`
+- `limit` (optional, default `1000`): max keywords kept **per network** in the Mongo aggregation (`$slice`), clamped to 100–5000
+- `period` (optional, default `total`): accepted and logged only — it does not change the result; the response always contains both today and all-time
+
+Mongo match: `type`, `users: { $ne: null }`, `scrapping_status` exists and non-empty.
 
 #### Data Processing Flow
 1. Fetch all documents of specified type from MongoDB `keyword_searches` collection
@@ -812,7 +820,7 @@ Fetches top 10 keywords based on search count from user_activities Elasticsearch
 ### 11. Summary Statistics for Keyword Trends
 **Endpoint:** `GET /api/v1/admin_user_activity/intelligence/summary-stats`  
 **Controller:** `keyword_Trend_ProjectController.js::getSummaryStats()`  
-**Lines:** 931-1184  
+**Lines:** 871-1128  
 **Status:** Production Ready  
 **Updated:** 2026-06-26
 
@@ -903,7 +911,7 @@ Fetches comprehensive summary statistics for keyword trends dashboard including 
 ### 12. Items List (Dropdown Filter)
 **Endpoint:** `GET /api/v1/admin_user_activity/intelligence/items-list`  
 **Controller:** `keyword_Trend_ProjectController.js::getItemsList()`  
-**Lines:** 313-369  
+**Lines:** 312-369  
 **Status:** Production Ready  
 **Updated:** 2026-06-26
 
@@ -968,36 +976,52 @@ Returns list of all unique items (keywords, advertisers, or domains) for dropdow
 ### 13. Purge Old Activities
 **Endpoint:** `GET /api/v1/admin_user_activity/purge-old-activities`  
 **Controller:** `searchIntelligenceController.js::purgeOldActivities()`  
+**Lines:** 533-749  
+**Auth:** None — called by cron  
 **Status:** Production Ready
 
 #### Purpose
-Deletes user_activities documents older than 90 days from Elasticsearch. Supports dry-run mode for preview.
+Deletes `user_activities` documents older than 90 days from Elasticsearch. Supports dry-run preview and a per-run cap.
 
-#### Response Structure
+#### Query Parameters
+- `dry_run` (optional): `"true"` = count only, nothing deleted (default: false)
+- `max_docs` (optional): positive integer — delete at most N docs in this run. Invalid value → `400 "max_docs must be a positive integer"`
+
+#### Response — dry run (`200`)
 ```json
 {
   "code": 200,
-  "data": {
-    "deleted_count": 15234,
-    "dry_run": false,
-    "timestamp": "2026-06-23T14:30:00Z"
-  }
+  "dry_run": true,
+  "message": "15234 document(s) would be deleted (older than 90 days).",
+  "data": { "cutoff_timestamp": 1757500000, "cutoff_date": "2026-09-10T...Z", "docs_to_delete": 15234 }
 }
 ```
 
-#### Key Features
-- Bulk delete of old documents
-- Dry-run preview mode (no actual deletion)
-- Safe cleanup for storage management
-- Timestamp tracking for audit trail
-
-#### Query Parameters
-- `dry_run` (optional): Set to "true" for preview without deletion (default: false)
+#### Response — deletion started (`202`)
+```json
+{
+  "code": 202,
+  "message": "Deletion started. Will delete 5000 of 15234 document(s) older than 90 days.",
+  "data": {
+    "status": "DELETING",
+    "task_id": "nodeId:12345",
+    "cutoff_timestamp": 1757500000,
+    "cutoff_date": "2026-09-10T...Z",
+    "docs_matching": 15234,
+    "docs_to_delete": 5000,
+    "max_docs": 5000,
+    "remaining_after_run": 10234,
+    "message": "Track progress with GET _tasks/nodeId:12345"
+  }
+}
+```
+If nothing matches, returns `200` with `docs_matching: 0`.
 
 #### Implementation Details
-- Uses Elasticsearch range query for date filtering
-- Bulk delete API for efficient removal
-- Logs deletion count for monitoring
+- Range query: `dateTime < cutoff` with `format: 'epoch_second'` (ES 9 would otherwise read plain numbers as epoch millis)
+- Counts matching docs first, then submits `delete_by_query` with `wait_for_completion=false` as an **ES-side task** — the request returns at once with a `task_id`, so a client timeout/retry cannot submit duplicate deletes. Track it with `GET _tasks/<task_id>`
+- Uses the raw ES client (`elastic.client`) because the DatabaseManager wrapper does not expose `deleteByQuery`
+- Fallback (client without `deleteByQuery`): deletion runs in the background in Node and the route returns `202` immediately; check server logs to confirm completion
 
 ---
 
@@ -1052,6 +1076,102 @@ Retrieves NAS capacity (total/used/free) with per-network storage breakdown and 
 - Analyzes storage directories per network
 - Calculates growth by comparing against previous day
 - Results may be cached (check `refresh` param)
+
+---
+
+### 15. All Searches (POST variant)
+**Endpoint:** `POST /api/v1/admin_user_activity/get-all-searches`  
+**Controller:** `userActivitySearchController.js::getAllSearches()` (same handler as #3)  
+**Auth:** `authMiddleware`
+
+Same logic and response as `GET /intelligence/all-searches`. Note the handler reads **`req.query`**, so parameters must still be sent in the query string — a JSON body is ignored. Returns HTTP 401 on auth failure, otherwise always HTTP 200 (the real status is in `code`). Not called by react_admin.
+
+---
+
+### Not routed: `getOtherActivities()`
+**Controller:** `searchIntelligenceController.js::getOtherActivities()` (lines 396-531)
+
+Exported but **no route uses it**. Params: `date_range` (default Last 90 days), `from_date`, `to_date`, `user`, `page`, `size`. Returns paginated non-search activity (favourite/unfavourite, download, hide/unhide ad & advertiser, show original, language change, view original, …). The All Searches screen gets the same data through `activity_type=other_activity`.
+
+---
+
+## Frontend — React Admin Panel
+
+**Location:** `react_admin/vite-project/src/components/Pas/Intelligence/`  
+**Route:** `/search-intelligence` (`src/routes/index.jsx`, wrapped in `AuthCheck`) — sidebar item **Intelligence**  
+**API base:** `VITE_NODE_USER_ACTIVITY_API` (e.g. `<host>/api/v1/admin_user_activity`)  
+**Feature flag:** `VITE_ENABLE_AI_SEARCH=true` shows the ✨ AI Search activity chip and the AI PROMPT column
+
+| File | Role |
+|------|------|
+| `SearchIntelligence.jsx` | Page shell: title "Search intelligence", breadcrumb, tab bar, **Export** button (PDF per tab) |
+| `TopUsers.jsx` | Top users tab |
+| `AllSearches.jsx` | All searches tab (full 90-day log) |
+| `KeywordTrends.jsx` | Keyword trends tab |
+| `Projects.jsx` | Projects tab (full 90-day log) |
+| `ItemFilter.jsx` | Searchable item dropdown used in Keyword trends |
+| `authFetch.js` | Adds `Authorization: Bearer <token cookie>`; on 401/403 clears `token`/`nodeToken` cookies and redirects to login |
+
+Tests: `react_admin/vite-project/tests/components/Pas/Intelligence/` (see its `README.md` / `TEST_INDEX.md`).
+
+### Tab → API map
+
+| Tab | APIs called |
+|-----|-------------|
+| Top users | `/intelligence/stats`, `/intelligence/top-users` (`size=50`, `from_date`, `to_date`, `flagged_only`) |
+| All searches | `/intelligence/filter-options`, `/intelligence/all-searches`, `/intelligence/summary`, `/intelligence/scraping-history` (Check Status modal) |
+| Keyword trends | `/intelligence/top-keywords`, `/intelligence/summary-stats`, `/intelligence/keyword-trends`, `/intelligence/items-list` (via ItemFilter) |
+| Projects | `/intelligence/projects` (`date_range`, `user`, `page`, `size`) |
+
+### Export button
+`SearchIntelligence.jsx` builds a native **jsPDF** (landscape A4) for the active tab using the data each tab exposes through `onDataReady`:
+`exportTopUsersPDF`, `exportAllSearchesPDF`, `exportKeywordTrendsPDF`, `exportProjectsPDF`.
+File name: `search-intelligence-<tab>-YYYY-MM-DD.pdf`. In the All Searches PDF, platform cells list every platform (no "+N more").
+
+### Top users tab
+- **Stat cards:** TOTAL SEARCHES, ACTIVE USERS, UNIQUE KEYWORDS, HIGH-VOLUME FLAGS — current period vs previous period
+- **Date:** quick select (Last 7 / 14 / 30 / 60 / 90 days) or custom range
+- **Flagged only** toggle (shows count badge) → `flagged_only=true`
+- **Table:** #, USER, SEARCHES, TOP KEYWORD, TOP ADVERTISER, TOP DOMAIN, TOP FILTER, PLATFORM. Flagged users are highlighted with their `flag_reason`; expanding a row shows details (status Flagged/Normal, etc.)
+
+### All searches tab
+**Filter bar** (text fields apply on **Apply**; **Reset** restores defaults):
+
+| Field | Sends | Notes |
+|-------|-------|-------|
+| Date range | `date_range` / `from_date`+`from_time`, `to_date`+`to_time`, `tz_offset_minutes` | Default **Last 90 days** |
+| Search users | `users` | Email or `.domain` entries, autocomplete from filter-options |
+| Exclude users | `exclude_users` | **Default: every `@globussoft.in` / `*.globussoft.in` email** from filter-options (the "−N" chip) — internal users hidden; Reset puts them back |
+| Keyword / Advertiser / Domain | `keyword` / `advertiser` / `domain` | Substring "contains", autocomplete |
+| Platform | `platform` | Any, Facebook, Instagram, Google, GDN, TikTok, LinkedIn, YouTube, Reddit, Pinterest, Quora, Native |
+| Filter by Activity | `activity_type` (comma-separated) | All, **Keyword (default)**, Advertiser, Domain, Filters, Other Activity, Sorting Filters, ✨ AI Search (flag) |
+
+**Active filters** row shows removable chips; below it: "*N searches matched · from → to*".
+
+**Summary cards** (from `/intelligence/summary`):
+- **Platforms Used** — platform chips (`platforms`)
+- **Pages Visited** — page name + count (`pages_visited`, "All Projects Dashboard" hidden)
+- **Searches** — Searched Keywords / Domains / Advertisers, each Unique + Total (`search_counts`)
+- **Activity Counts** — Sorting, Other Actions, Filters (`action_counts`)
+
+**Table columns:** TIMESTAMP, USER, [AI PROMPT], KEYWORD / ADVERTISER / DOMAIN (shown per selected activity type), PLATFORM (2 shown + "+N more"), AD COUNT, KEYWORD STATUS, FILTERS APPLIED (pills), OTHER ACTIVITY. Page size 10.
+
+**Keyword Status → Check Status** (only rows with a keyword/advertiser/domain):
+opens the modal **"Scraping Status – Last 30 Days"** → `GET /intelligence/scraping-history?type=1|2|3&keyword|advertiser|domain=<value>`.
+- Header: Keyword/Advertiser/Domain, Platform, Searched Date
+- One row per **(network, date)** group, newest first: Date, Network, Server (`owner`), Time Window (start – end), Status, Ads Count (red when 0). Groups with several runs expand to show each run.
+- Status badges: ✓ Completed (`completed`/`success`), ✗ No Ads (`no_ads_found`), ⟳ Scrapping (`scrapping`), ⟳ Processing (`processing`, e.g. google_transparency)
+
+### Keyword trends tab
+- Type tabs: **Keywords / Advertisers / Domains**
+- Top keywords + summary metrics (clickable, set `status` filter): Total items, Total Scraped Completed, Total Not Went for Scraping, Total under Scraping, Total Failed, and the same four for Today (`totalkeywords`, `totalcompleted`, `totalnotwent`, `totalunderscrapping`, `totalfailed`, `today*`)
+- ItemFilter dropdown → `search_value`
+- Table (`sort_by=createdAt`): #, KEYWORD/ADVERTISER/DOMAIN, SEARCHED DATE, SEARCHED PLATFORMS, STATUS, SCRAPING HISTORY, CRAWLED, FAILED, ADS COUNT. Status summarises runs (completed / failed / scrapping) or "⚠ Not Went for Scrapping"
+
+### Projects tab
+- Filters: Date Range (default Last 90 days), User
+- Table: TIMESTAMP, USER, TYPE, BRANDS, COMPETITORS, COUNTRIES, MEMBER NAME, MEMBER EMAIL, EXPORTED COMPETITORS
+- Type labels: Added Member, Deleted Member, Competitor Added, Delete Competitor, Delete Brand, Competitor Comparison, Competitor Generation, Competitor Generation (Country), Exported Competitors, Monitoring Status, Project Click, Dashboard, Other
 
 ---
 
@@ -1523,6 +1643,7 @@ logger?.info?.(`Query completed in ${duration}ms`);
 
 | Version | Date | Changes |
 |---------|------|---------|
+| 1.4 | 2026-12-09 | Synced with code: added `POST /get-all-searches` and the unrouted `getOtherActivities()`; `ai_search` + multi-value `activity_type`; total-ads-count `fetch_ads_count`/`limit`/`period`; purge `max_docs`, ES-task (`202` + `task_id`) behaviour and no-auth note; fixed keyword-trends `type` default (all) and projects `size` default (10); refreshed controller line refs; new "Frontend — React Admin Panel" section (tabs, filters, summary cards, Check Status modal, PDF export). |
 | 1.3 | 2026-06-26 | Added `users: { $ne: null }` filter to 3 APIs: keyword-trends, items-list, summary-stats. Excludes keywords/advertisers/domains with null users field. Updated documentation with filtering details and MongoDB aggregation pipelines. |
 | 1.2 | 2026-06-23 | Documented 5 additional endpoints: top-keywords, summary-stats, items-list, purge-old-activities, nas-storage (total 15 endpoints) |
 | 1.1 | 2026-06-19 | Added total-ads-count endpoint with keyword breakdown |

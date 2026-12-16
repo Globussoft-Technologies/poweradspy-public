@@ -849,6 +849,12 @@ const config = {
     })(),
   },
 
+  // Public Facebook advertiser landing page (/facebook/landing/advertiser/{name}).
+  // maxAds: ads a guest can see before the login popup. config.json → default 30.
+  advertiserLanding: {
+    maxAds: validatedInt(fileConfig.advertiserLanding?.maxAds, 30),
+  },
+
   // Which plan generation GET /api/v1/plans/catalog serves to the upgrade/pricing
   // modal. Display-only — never affects existing subscribers' actual entitlements
   // (those are always looked up by plan_id, regardless of this value). See
@@ -1024,6 +1030,11 @@ config.reload = () => {
       if (newFileConfig.rateLimit) {
         if (newFileConfig.rateLimit.windowMs !== undefined) config.rateLimit.windowMs = toInt(newFileConfig.rateLimit.windowMs);
         if (newFileConfig.rateLimit.maxRequests !== undefined) config.rateLimit.maxRequests = toInt(newFileConfig.rateLimit.maxRequests);
+      }
+
+      // Advertiser landing page ad limit
+      if (newFileConfig.advertiserLanding?.maxAds !== undefined) {
+        config.advertiserLanding.maxAds = validatedInt(newFileConfig.advertiserLanding.maxAds, 30);
       }
 
       // Update API timeouts

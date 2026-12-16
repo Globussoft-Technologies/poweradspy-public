@@ -367,7 +367,7 @@ export function AuthProvider({ children }) {
   useEffect(() => {
     const path = window.location.pathname;
     const isRealLogin = !!token && token !== import.meta.env.VITE_PAS_API_TOKEN;
-    if (!token || (!isRealLogin && (path === '/guest-landing' || path.startsWith('/guest/') || path.startsWith('/share/')))) {
+    if (!token || (!isRealLogin && (path === '/guest-landing' || path.startsWith('/guest/') || path.startsWith('/share/') || path.startsWith('/facebook/landing/advertiser/')))) {
       setPlanAccessResolved(true);
       // Anonymous / guest / shared-link visitor — no plan to fetch; report `free`
       // as the GA4 user property so plan-tier breakdowns bucket them correctly.
@@ -403,6 +403,7 @@ export function AuthProvider({ children }) {
     const path = window.location.pathname;
     if (!token || !user) return;
     if (path === '/guest-landing' || path.startsWith('/guest/') || path.startsWith('/share/')) return;
+    if (path.startsWith('/facebook/landing/advertiser/')) return;
     const userId = user.user_id || user.id;
     if (isOnboardingDismissedForUserId(userId)) return;
 

@@ -30,6 +30,7 @@ import {
   fetchLandingAd,
   guestSearchAds,
   publicSearchAds,
+  advertiserLandingSearchAds,
   fetchPlanAccess,
   fetchKeywordExplorerAccess,
   saveKeywordSearch,
@@ -219,6 +220,20 @@ const getRouteToken = () => {
   if (pathParts.length === 1 && pathParts[0] === "guest-landing") {
     return { type: "guest-landing" };
   }
+  // /facebook/landing/advertiser/{Advertiser--Name} — public SEO advertiser page
+  // ("--" in the slug stands for a space, matching the sitemap URLs)
+  if (
+    pathParts.length === 4 &&
+    pathParts[0] === "facebook" &&
+    pathParts[1] === "landing" &&
+    pathParts[2] === "advertiser" &&
+    pathParts[3]
+  ) {
+    let slug = pathParts[3];
+    try { slug = decodeURIComponent(slug); } catch { /* keep raw slug */ }
+    const advertiser = slug.replace(/--/g, " ").replace(/\s+/g, " ").trim();
+    if (advertiser) return { type: "advertiser-landing", advertiser };
+  }
   if (pathParts.length === 2 && pathParts[1]) {
     if (pathParts[0] === "share") return { type: "share", token: pathParts[1] };
     if (pathParts[0] === "guest") return { type: "guest", token: pathParts[1] };
@@ -282,6 +297,24 @@ const AppWrapper = () => {
     }
     return (
       <GuestProvider publicLanding={true}>
+        <App />
+      </GuestProvider>
+    );
+  }
+  if (routeToken?.type === "advertiser-landing") {
+    // Logged-in users get the full dashboard with this advertiser search applied
+    if (checkIsLoggedIn()) {
+      sessionStorage.setItem('guestToDashboard', JSON.stringify({
+        searchQuery: routeToken.advertiser,
+        searchIn: 'advertiser',
+        activePlatforms: ['facebook'],
+        specificPlatforms: ['facebook'],
+      }));
+      window.location.replace('/');
+      return null;
+    }
+    return (
+      <GuestProvider advertiserLanding={routeToken.advertiser}>
         <App />
       </GuestProvider>
     );
@@ -561,6 +594,7 @@ const App = () => {
     lastPathnameRef.current = location.pathname;
     if (prevSig === null || prevSig === sig) return;
     if (location.pathname.startsWith('/guest/') || location.pathname.startsWith('/share/')) return;
+    if (location.pathname.startsWith('/facebook/landing/advertiser/')) return;
     if (_isAdAnalyticsUrl) return;
     if (pathChanged) return;
     const _isSpecialRoute = location.pathname === '/guest-landing' || location.pathname.startsWith('/guest/') || location.pathname.startsWith('/share/');
@@ -1524,7 +1558,7 @@ const App = () => {
   const [hiddenAdvertiserIds, setHiddenAdvertiserIds] = useState(new Set());
   const [favouriteAdIds, setFavouriteAdIds] = useState(new Set());
 
-  const _isPublicRoute = window.location.pathname.startsWith('/guest/') || window.location.pathname.startsWith('/share/') || window.location.pathname === '/guest-landing';
+  const _isPublicRoute = window.location.pathname.startsWith('/guest/') || window.location.pathname.startsWith('/share/') || window.location.pathname === '/guest-landing' || window.location.pathname.startsWith('/facebook/landing/advertiser/');
 
   useEffect(() => {
     if (
@@ -2238,6 +2272,9 @@ const App = () => {
         // ── Single API call for all platforms including TikTok ──────────────────
         const data = isLanding
           ? await fetchLandingAd(landingAd.network, landingAd.id)
+          : guest?.advertiserLanding
+          // Advertiser landing: always the URL's advertiser on Facebook (30-ad cap server-side)
+          ? await advertiserLandingSearchAds(guest.advertiserLanding, page)
           : isPublicLanding
           ? await (async () => {
               const platforms = ui.specificPlatforms;
@@ -3774,6 +3811,7 @@ const App = () => {
   // Shared by the Sidebar nav and the installed-app BottomNav.
   const handleNavPageChange = (val) => {
     if (guest?.isPublicLanding) { guest.showGuestWarning('Please login to access this feature'); return; }
+    if (guest?.advertiserLanding && guest?.isRestricted) { guest.showGuestWarning('Please login to access this feature'); return; }
     if (val === 'intelligence') {
       // Own URL so reload stays on Market Trends (URL-sync effect sets state).
       navigate('/market-trends');
@@ -3798,6 +3836,7 @@ const App = () => {
   };
 
   const handleToggleSavedAdsPage = () => {
+    if (guest?.advertiserLanding && guest?.isRestricted) { guest.showGuestWarning('Please login to access this feature'); return; }
     const next = !ui.showSavedAdsPage;
     dispatch(setActivePage('ads'));
     exitSpecialPages();

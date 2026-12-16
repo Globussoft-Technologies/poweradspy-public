@@ -751,6 +751,10 @@ const Header = ({
       guest.showGuestWarning?.("Please login to search and filter ads");
       return;
     }
+    if (guest?.advertiserLanding && guest?.isRestricted) {
+      guest.showGuestWarning?.("Please login to search and filter ads");
+      return;
+    }
     // Backwards-compat — older callers still pass a string display ("Gambling > Casinos").
     const major = typeof cat === 'object' ? cat.major : (typeof cat === 'string' ? cat.split('>')[0]?.trim() : '');
     const sub   = typeof cat === 'object' ? cat.sub   : (typeof cat === 'string' ? cat.split('>')[1]?.trim() : '');
@@ -879,6 +883,18 @@ const Header = ({
                   : `${aiSearchIdleClass} pwa:h-[44px]`
               }`}
             >
+              {/* Advertiser landing page: search bar is read-only — any click opens the login popup */}
+              {guest?.advertiserLanding && guest?.isRestricted && (
+                <div
+                  className="absolute inset-0 z-20 cursor-pointer rounded-[24px]"
+                  onClick={(e) => {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    guest?.showGuestWarning?.("Please login to search other advertisers");
+                  }}
+                  aria-label="Login to search"
+                />
+              )}
               {/* Legacy normal-mode selector replaced by the unified + menu.
               {false && !aiMode && searchTypeDoc?.visible !== false && (
                 <div

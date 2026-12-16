@@ -30,6 +30,7 @@ export const handle401 = () => {
   const path = window.location.pathname;
   /* v8 ignore next -- redundant guard: checkFor401() already returns on guest/share paths before ever calling handle401, so this is unreachable defensive code */
   if (path.startsWith('/guest/') || path.startsWith('/share/') || path === '/guest-landing') return;
+  if (path.startsWith('/facebook/landing/advertiser/')) return;
   if (_loggingOut) return;
   _loggingOut = true;
   localStorage.removeItem('authToken');
@@ -50,6 +51,7 @@ const checkFor401 = async (res) => {
     // On guest/share/landing routes, silently ignore 401 — no redirect, no throw
     const path = window.location.pathname;
     if (path.startsWith('/guest/') || path.startsWith('/share/') || path === '/guest-landing') return;
+    if (path.startsWith('/facebook/landing/advertiser/')) return;
     handle401();
     throw new Error('Unauthorized: Token expired');
   }
@@ -3959,6 +3961,35 @@ export const publicSearchAds = async (skip = 0, network = 'all') => {
   };
 };
 
+/**
+ * Advertiser landing search — Facebook ads for one advertiser, for the public
+ * /facebook/landing/advertiser/{name} page. No auth. Backend caps at 30 ads.
+ */
+export const advertiserLandingSearchAds = async (advertiser, skip = 0) => {
+  const response = await fetch(`${PAS_API_BASE}/api/v1/common/dashboard/advertiser-landing-search`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ advertiser, skip }),
+  });
+
+  if (!response.ok) {
+    const err = await response.json().catch(() => ({}));
+    throw new Error(err.message || `Advertiser landing search error: ${response.status}`);
+  }
+
+  const json = await response.json();
+  const rawAds = sanitizeFrontendRawAds(json.data || []);
+  const sanitizedMeta = sanitizeFrontendMeta(json.meta || {});
+
+  return {
+    ads: rawAds.map(mapAdToCard),
+    availableNetworks: sanitizedMeta?.networksWithData || [],
+    noDataMessage: rawAds.length === 0 ? "No ads found" : null,
+    meta: sanitizedMeta,
+    guestLimitReached: sanitizedMeta?.guestLimitReached || false,
+  };
+};
+
 // ─── Keyword Search store (MongoDB, per-network) ──────────────────────────────
 // Stores a frontend search into the new keyword_searches collection.
 // Authenticated users ONLY (no guest / public). type: 'keyword' | 'advertiser' | 'domain'.
@@ -4481,6 +4512,7 @@ export default {
   createDashboardShare,
   fetchDashboardState,
   guestSearchAds,
+  advertiserLandingSearchAds,
   saveKeywordSearch,
   fetchFreshTikTokVideoUrl,
   fetchNotifications,

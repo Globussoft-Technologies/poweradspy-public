@@ -25,7 +25,7 @@ const { getAdCountry } = require('../controllers/adCountryController');
 const { createShareLink, getSharedAd } = require('../controllers/shareAdController');
 const { syncCategory, syncAllCategories } = require('../controllers/categoryController');
 const { getDescriptionDetails, getRecentAdsForAiMeta, newCatInsertion, getAdCategory, insertAiMeta, insertAiMetaBulk } = require('../controllers/addCategoryController');
-const { createDashboardShare, getDashboardShare, guestSearch, publicSearch } = require('../controllers/dashboardShareController');
+const { createDashboardShare, getDashboardShare, guestSearch, publicSearch, advertiserLandingSearch } = require('../controllers/dashboardShareController');
 const { dailyKeywordRequest, getPriorityRequests } = require('../controllers/dailyKeywordRequestController');
 const { storeKeywordSearch, scraperWork, insertSyntheticKeywords, addScrapingHistory } = require('../controllers/keywordSearchController');
 const { unscoredCreatives, storeCreativeScore, storeRunReport, getRunReports } = require('../controllers/creativeScoreController');
@@ -296,6 +296,12 @@ router.post(
 router.post(
   '/dashboard/public-search',
   asyncHandler(publicSearch)
+);
+
+// POST /api/v1/common/dashboard/advertiser-landing-search — No token required, Facebook ads for one advertiser (30 limit)
+router.post(
+  '/dashboard/advertiser-landing-search',
+  asyncHandler(advertiserLandingSearch)
 );
 
 // POST /api/v1/common/ads/share — Create a shareable ad link (auth required)

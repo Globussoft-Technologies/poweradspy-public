@@ -1,0 +1,5 @@
+User-agent: *
+Disallow:
+
+Sitemap: https://platform.poweradspy.com/sitemap.xml
+Sitemap: https://platform.poweradspy.com/facebook-sitemap.xml

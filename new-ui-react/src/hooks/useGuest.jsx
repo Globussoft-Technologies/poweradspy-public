@@ -24,10 +24,10 @@ const ALL_PLATFORMS = [
  *
  * All modes apply guest restrictions (toasters, no filter changes, etc.)
  */
-export function GuestProvider({ guestToken, shareToken, publicLanding, children }) {
+export function GuestProvider({ guestToken, shareToken, publicLanding, advertiserLanding, children }) {
   const [uiState, setUiState] = useState(null);
   const [sharedAds, setSharedAds] = useState(null); // pre-loaded ads for share mode
-  const [loading, setLoading] = useState(!publicLanding); // public landing needs no async fetch
+  const [loading, setLoading] = useState(!publicLanding && !advertiserLanding); // landing modes need no async fetch
   const [toastMessage, setToastMessage] = useState(null);
   const [showLoginPopup, setShowLoginPopup] = useState(false);
 
@@ -50,6 +50,23 @@ export function GuestProvider({ guestToken, shareToken, publicLanding, children 
       activeTab: 'Newest',
     });
   }, [publicLanding]);
+
+  // Mode 4: Facebook advertiser landing (/facebook/landing/advertiser/{name})
+  // Pre-fills an advertiser search on Facebook; everything else is locked.
+  useEffect(() => {
+    if (!advertiserLanding) return;
+    setUiState({
+      searchQuery: advertiserLanding,
+      searchIn: 'advertiser',
+      exactSearch: false,
+      filterValues: {},
+      activePlatforms: ['facebook'],
+      specificPlatforms: ['facebook'],
+      sortBy: 'newest',
+      activeTab: 'Newest',
+    });
+    trackEvent('guestView', { user_id: 'guest', network: 'facebook' });
+  }, [advertiserLanding]);
 
   // Mode 1: Dashboard guest share
   useEffect(() => {
@@ -160,6 +177,7 @@ export function GuestProvider({ guestToken, shareToken, publicLanding, children 
       value={{
         isGuest: true,
         isPublicLanding: !!publicLanding,
+        advertiserLanding: advertiserLanding || null,
         guestToken: guestToken || null,
         shareToken: shareToken || null,
         uiState,
