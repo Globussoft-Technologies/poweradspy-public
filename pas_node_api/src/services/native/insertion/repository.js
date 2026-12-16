@@ -368,7 +368,10 @@ async function updateNativeAdCountryOnlyCount(exec, id) {
 async function insertNativeAdMetaData(exec, d) {
   // destination_url is a latin1 column; percent-encode CJK/emoji in the urldecoded URL so it
   // binds without the collation error instead of rolling back the ad.
-  const clean = latin1SafeUrlCols(stripNulls(d));
+  // redirect_url / tracker_url are latin1 here too (e.g. Greek letters in the URL path).
+  const clean = latin1SafeUrlCols(stripNulls(d), [
+    'destination_url', 'ad_url', 'redirect_url', 'tracker_url',
+  ]);
   const cols  = Object.keys(clean);
   return firstId(await exec.query(
     `INSERT INTO native_ad_meta_data (${cols.join(', ')}) VALUES (${cols.map(() => '?').join(', ')})`,

@@ -528,6 +528,49 @@ async function saveAiPromptSearch(doc, meta) {
   }
 }
 
+// ── Market Trends page → user_activities ─────────────────────────────────────
+// One flat doc per click / settled filter change on the Market Trends page
+// (new-ui-react MarketTrends.jsx → logMtActivity). Values that vary (network,
+// category, advertiser…) are always stored as VALUES, never as field names, so
+// the index mapping stays fixed. Actions are whitelisted so a stray value
+// can't be indexed. Pagination / view toggles are intentionally not tracked.
+const MARKET_TRENDS_ACTIONS = new Set([
+  'page_view',                // Market Trends page opened
+  'filters_applied',         // network / country / date filters settled (debounced)
+  'country_filter',           // "Ads by country" bar clicked
+  'advertiser_compare',       // advertiser added to compare
+  'advertiser_remove',        // compared advertiser removed
+  'compare_clear',            // "clear compare"
+  'top_movers_type',          // Top movers "Advertisers" / "CTAs" toggle
+  'drill_open',               // row / bar clicked → detail popup
+  'open_in_ads_library',      // popup → "Open in Ads Library"
+  'export_csv',               // header Export CSV
+  'export_top_movers',        // Top movers download icon
+  'export_rising_categories', // Rising categories download icon
+  'upgrade_prompt',           // locked network / locked section clicked
+]);
+
+function buildMarketTrendsActivity(data) {
+  return {
+    'user.id':                   data.user_id,
+    'user.userSubscriptionType': data.userSubscriptionType,
+    network:                     'MarketTrends',
+    method:                      'marketTrends',
+    dateTime:                    nowTs(),
+    date:                        nowDate(),
+    'market_trends.action':      data.mt_action,
+    'market_trends.panel':       data.mt_panel,
+    'market_trends.networks':    parseCompetitors(data.mt_networks),    // JSON array string → array
+    'market_trends.country':     data.mt_country,
+    'market_trends.date_range':  data.mt_date_range,
+    'market_trends.from':        data.mt_from,
+    'market_trends.to':          data.mt_to,
+    'market_trends.advertisers': parseCompetitors(data.mt_advertisers),
+    'market_trends.target_type': data.mt_target_type,
+    'market_trends.target':      data.mt_target,
+  };
+}
+
 async function indexActivity(elastic, doc) {
   return elastic.index({
     index: 'user_activities',
@@ -816,6 +859,12 @@ async function userActivity(req, elastic, logger) {
         dateTime:                    nowTs(),
         date:                        nowDate(),
       }));
+
+    } else if (method === 'marketTrends') {
+      if (!MARKET_TRENDS_ACTIONS.has(data.mt_action)) {
+        return { code: 400, message: 'Invalid market trends action' };
+      }
+      await indexWithMeta(filterNA(buildMarketTrendsActivity(data)));
     }
 
     return { code: 200, message: 'User Activity store' };

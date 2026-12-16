@@ -20,6 +20,8 @@ import tiktokIcon from '../assets/tiktoklogo.jpg';
 import { SkeletonChartLine, SkeletonBarChart, SkeletonTableRows, FadeIn, ErrorRetry } from './shared/Skeleton';
 import PlanLockedSection from './shared/PlanLockedSection';
 import { trackProductEvent } from '../utils/googleAnalytics';
+import { trackEvent } from '../services/api';
+import { useLocation } from 'react-router-dom';
 
 /**
  * Market Trends — Google-Trends-style Explore/Compare for ad data (single file).
@@ -491,6 +493,53 @@ const MarketTrends = ({ onDrill, allowedPlatforms, onNetworkRestricted }) => {
   const dpOf = () => ((days === 'custom' && from && to) ? { from, to } : { days });
   const advOf = (scope) => scope || terms.join(','); // panel scope, else all compared advertisers
 
+  // ── User activity (ES user_activities, method 'marketTrends') ─────────────
+  // Stores clicks and filter changes only (no pagination / view toggles).
+  // Every doc carries the current filter snapshot; see
+  // buildMarketTrendsActivity in pas_node_api userActivityController.js.
+  const mtCtx = useRef({});
+  mtCtx.current = { selected, all: AVAILABLE_NETWORKS, country, days, from, to, terms };
+  const logMtActivity = useCallback((action, { panel, targetType, target } = {}) => {
+    const c = mtCtx.current;
+    const isCustom = c.days === 'custom';
+    trackEvent('marketTrends', {
+      network:        'MarketTrends',
+      mt_action:      action,
+      mt_panel:       panel,
+      mt_networks:    JSON.stringify(c.selected.length === c.all.length ? ['all'] : c.selected),
+      mt_country:     c.country || 'all',
+      mt_date_range:  isCustom ? 'custom' : `${c.days}d`,
+      mt_from:        isCustom ? c.from : undefined,
+      mt_to:          isCustom ? c.to : undefined,
+      mt_advertisers: c.terms.length ? JSON.stringify(c.terms) : undefined,
+      mt_target_type: targetType,
+      mt_target:      target != null ? String(target) : undefined,
+    });
+  }, []);
+  // Network / country / date changes are stored once they settle (1s after the
+  // last change) — only when the USER changed them (markMtFilters), so the
+  // plan's allowedPlatforms re-sync on load never logs a filter change.
+  // One 'page_view' per visit to Market Trends. App.jsx keeps this component
+  // mounted (just hidden) after the first visit, so a mount-only effect would
+  // log only the first visit / a refresh — instead log every time the URL
+  // becomes /market-trends (sidebar, bottom nav, back button, refresh). The
+  // ref also stops React StrictMode's dev double-effect from logging twice.
+  const { pathname } = useLocation();
+  const mtOnPage = useRef(false);
+  useEffect(() => {
+    const onPage = pathname === '/market-trends';
+    if (onPage && !mtOnPage.current) logMtActivity('page_view', { panel: 'page' });
+    mtOnPage.current = onPage;
+  }, [pathname, logMtActivity]);
+  const mtFiltersTouched = useRef(false);
+  const markMtFilters = () => { mtFiltersTouched.current = true; };
+  useEffect(() => {
+    if (!mtFiltersTouched.current) return undefined;
+    const t = setTimeout(() => { mtFiltersTouched.current = false; logMtActivity('filters_applied'); }, 1000);
+    return () => clearTimeout(t);
+  }, [selected, country, days, from, to, logMtActivity]);
+  const mtUpgrade = (section) => () => { logMtActivity('upgrade_prompt', { panel: section, targetType: 'section', target: section }); onNetworkRestricted?.(); };
+
   // Interest overview — no advertiser scope (the chart shows every term as its own line).
   useEffect(() => {
     if (!overviewAllowed) { setOverview(null); setOverviewLoading(false); return; }
@@ -741,16 +790,21 @@ const MarketTrends = ({ onDrill, allowedPlatforms, onNetworkRestricted }) => {
     if (t && !terms.includes(t) && terms.length < 5) {
       setTerms((p) => [...p, t]);
       trackMarketTrend('advertiser_compare', { advertiser: t });
+      logMtActivity('advertiser_compare', { panel: 'compare_search', targetType: 'advertiser', target: t });
     }
     setTermInput('');
   };
-  const removeTerm = (t) => setTerms((p) => p.filter((x) => x !== t));
+  const removeTerm = (t) => {
+    setTerms((p) => p.filter((x) => x !== t));
+    logMtActivity('advertiser_remove', { panel: 'compare_search', targetType: 'advertiser', target: t });
+  };
   const isAllNets = selected.length === AVAILABLE_NETWORKS.length;
   // action_name for a network selection IS the selected network name(s) — e.g.
   // "facebook" or "google,facebook" — not a generic "network" label, so GA4's
   // action_name breakdown reads directly as which network(s) got picked.
   const netActionName = (list) => (list.length === AVAILABLE_NETWORKS.length ? 'all' : list.join(','));
   const selectAll = () => {
+    markMtFilters();
     setSelected(AVAILABLE_NETWORKS);
     trackMarketTrend('all');
   };
@@ -759,7 +813,12 @@ const MarketTrends = ({ onDrill, allowedPlatforms, onNetworkRestricted }) => {
   // removal", same principle as LockedFeaturePreview) but clicking it opens the
   // upgrade prompt instead of toggling selection.
   const toggleNet = (n) => {
-    if (!AVAILABLE_NETWORKS.includes(n)) { onNetworkRestricted?.(); return; }
+    if (!AVAILABLE_NETWORKS.includes(n)) {
+      logMtActivity('upgrade_prompt', { panel: 'network_filter', targetType: 'network', target: n });
+      onNetworkRestricted?.();
+      return;
+    }
+    markMtFilters();
     setSelected((prev) => {
       const next = prev.length === AVAILABLE_NETWORKS.length ? [n]
         : prev.includes(n) ? (prev.length > 1 ? prev.filter((x) => x !== n) : prev)
@@ -786,6 +845,16 @@ const MarketTrends = ({ onDrill, allowedPlatforms, onNetworkRestricted }) => {
   // backend may show a cleaned-up label while the actual search still needs the
   // exact underlying value to reliably match every ad in that bucket.
   const drill = (kind, value, queryValue) => value && setDrillItem({ kind, value, queryValue: queryValue ?? value });
+  // Same as drill(), plus a 'drill_open' activity tagged with the panel it came
+  // from; the panel is kept for the popup's "Open in Ads Library" activity.
+  const mtDrillPanel = useRef(null);
+  const drillTracked = (panel, kind, value, queryValue) => {
+    if (value) {
+      mtDrillPanel.current = panel;
+      logMtActivity('drill_open', { panel, targetType: kind, target: value });
+    }
+    drill(kind, value, queryValue);
+  };
   const daysLabel = days === 'custom' ? (from && to ? `${from} → ${to}` : 'custom range') : `last ${days} days`;
   // In compare-mode, spell out whose data THIS panel is scoped to right now.
   const scopeText = (scope) => (termMode ? ` · showing ${scope || 'all compared advertisers'}` : '');
@@ -802,9 +871,9 @@ const MarketTrends = ({ onDrill, allowedPlatforms, onNetworkRestricted }) => {
   };
   // Same CSV underneath, but the header button vs. the per-panel download icons
   // (Top movers / Rising categories) are tracked as distinct GA4 events.
-  const exportCsvTracked = () => { trackMarketTrend('export_csv'); exportCsv(); };
-  const exportTopMovers = () => { trackMarketTrend('downlaoded_top_movers'); exportCsv(); };
-  const exportRisingCategories = () => { trackMarketTrend('downloaded_raising_categories'); exportCsv(); };
+  const exportCsvTracked = () => { trackMarketTrend('export_csv'); logMtActivity('export_csv', { panel: 'header' }); exportCsv(); };
+  const exportTopMovers = () => { trackMarketTrend('downlaoded_top_movers'); logMtActivity('export_top_movers', { panel: 'top_movers', targetType: topType }); exportCsv(); };
+  const exportRisingCategories = () => { trackMarketTrend('downloaded_raising_categories'); logMtActivity('export_rising_categories', { panel: 'rising_categories' }); exportCsv(); };
 
   return (
     // pwa: never pan sideways in the installed phone app — wide rows (network
@@ -825,6 +894,7 @@ const MarketTrends = ({ onDrill, allowedPlatforms, onNetworkRestricted }) => {
           </button>
           <select value={country} onChange={(e) => {
             const v = e.target.value;
+            markMtFilters();
             setCountry(v);
             if (v) trackMarketTrend('country_filter_applied', { country: v });
           }}
@@ -833,13 +903,13 @@ const MarketTrends = ({ onDrill, allowedPlatforms, onNetworkRestricted }) => {
             {countryOpts.map((c) => <option key={c} value={c}>{c}</option>)}
           </select>
           <DateRangePicker days={days} from={from} to={to}
-            onPreset={(d) => { setDays(d); setFrom(''); setTo(''); trackMarketTrend(DATE_FILTER_EVENTS[d] || 'date_filter_custom_date'); }}
-            onRange={(f, t) => { setFrom(f); setTo(t); setDays('custom'); trackMarketTrend('date_filter_custom_date', { from: f, to: t }); }}
-            onClear={() => { setDays(30); setFrom(''); setTo(''); }} />
+            onPreset={(d) => { markMtFilters(); setDays(d); setFrom(''); setTo(''); trackMarketTrend(DATE_FILTER_EVENTS[d] || 'date_filter_custom_date'); }}
+            onRange={(f, t) => { markMtFilters(); setFrom(f); setTo(t); setDays('custom'); trackMarketTrend('date_filter_custom_date', { from: f, to: t }); }}
+            onClear={() => { markMtFilters(); setDays(30); setFrom(''); setTo(''); }} />
         </div>
 
         {/* Compared search terms (advertisers) */}
-        <PlanLockedSection allowed={compareAllowed} title="Advertiser comparison" onUpgrade={onNetworkRestricted} compact>
+        <PlanLockedSection allowed={compareAllowed} title="Advertiser comparison" onUpgrade={mtUpgrade('advertiser_comparison')} compact>
         <div className="flex items-center gap-2 flex-wrap">
           {terms.map((t, i) => (
             <span key={t} className="flex items-center gap-1.5 text-[11px] rounded-full pl-2.5 pr-1.5 py-1 text-white" style={{ backgroundColor: TERM_COLORS[i % TERM_COLORS.length] }}>
@@ -857,7 +927,7 @@ const MarketTrends = ({ onDrill, allowedPlatforms, onNetworkRestricted }) => {
               {termInput && <button onClick={addTerm} className="ml-1 text-xs bg-[#335296] text-white rounded-full p-1.5"><Plus size={12} /></button>}
             </div>
           )}
-          {termMode && <button onClick={() => setTerms([])} className="text-[11px] text-white/60 underline">clear compare</button>}
+          {termMode && <button onClick={() => { setTerms([]); logMtActivity('compare_clear', { panel: 'compare_search' }); }} className="text-[11px] text-white/60 underline">clear compare</button>}
         </div>
         </PlanLockedSection>
 
@@ -892,7 +962,7 @@ const MarketTrends = ({ onDrill, allowedPlatforms, onNetworkRestricted }) => {
         {(
           <div className="flex flex-col gap-5">
             {/* Interest over time */}
-            <PlanLockedSection allowed={overviewAllowed} title="Overview and activity" onUpgrade={onNetworkRestricted}>
+            <PlanLockedSection allowed={overviewAllowed} title="Overview and activity" onUpgrade={mtUpgrade('overview')}>
             <Panel
               loading={overviewShimmer}
               error={overviewError || termError}
@@ -941,7 +1011,7 @@ const MarketTrends = ({ onDrill, allowedPlatforms, onNetworkRestricted }) => {
 
             <div className="grid gap-5 lg:grid-cols-2">
               {/* Ads by country — stacked by network */}
-              <PlanLockedSection allowed={regionsAllowed} title="Regional demand" onUpgrade={onNetworkRestricted}>
+              <PlanLockedSection allowed={regionsAllowed} title="Regional demand" onUpgrade={mtUpgrade('ads_by_country')}>
               <Panel
                 loading={regionsShimmer}
                 error={regionsError}
@@ -964,7 +1034,11 @@ const MarketTrends = ({ onDrill, allowedPlatforms, onNetworkRestricted }) => {
                         {countryNets.map((n, i) => (
                           <Bar key={n} dataKey={n} name={n} stackId="country" fill={NET_COLOR[n] || '#0ea5e9'}
                             radius={i === countryNets.length - 1 ? [0, 3, 3, 0] : 0}
-                            cursor="pointer" onClick={(d) => setCountry(d?.country || '')} />
+                            cursor="pointer" onClick={(d) => {
+                              markMtFilters();
+                              setCountry(d?.country || '');
+                              if (d?.country) logMtActivity('country_filter', { panel: 'ads_by_country', targetType: 'country', target: d.country });
+                            }} />
                         ))}
                       </BarChart>
                     </ResponsiveContainer>
@@ -974,7 +1048,7 @@ const MarketTrends = ({ onDrill, allowedPlatforms, onNetworkRestricted }) => {
               </PlanLockedSection>
 
               {/* Ads per category — horizontal stacked, compared across networks */}
-              <PlanLockedSection allowed={categoriesAllowed} title="Category analytics" onUpgrade={onNetworkRestricted}>
+              <PlanLockedSection allowed={categoriesAllowed} title="Category analytics" onUpgrade={mtUpgrade('ads_per_category')}>
               <Panel
                 loading={categoriesShimmer}
                 error={categoriesError}
@@ -997,7 +1071,7 @@ const MarketTrends = ({ onDrill, allowedPlatforms, onNetworkRestricted }) => {
                         {catNets.map((n, i) => (
                           <Bar key={n} dataKey={n} name={n} stackId="cat" fill={NET_COLOR[n] || '#6366f1'}
                             radius={i === catNets.length - 1 ? [0, 3, 3, 0] : 0}
-                            cursor="pointer" onClick={(d) => drill('category', d?.category)} />
+                            cursor="pointer" onClick={(d) => drillTracked('ads_per_category', 'category', d?.category)} />
                         ))}
                       </BarChart>
                     </ResponsiveContainer>
@@ -1007,7 +1081,7 @@ const MarketTrends = ({ onDrill, allowedPlatforms, onNetworkRestricted }) => {
               </PlanLockedSection>
 
               {/* Top movers — Google-Trends-style ranked table */}
-              <PlanLockedSection allowed={topMoversAllowed} title="Top movers" onUpgrade={onNetworkRestricted}>
+              <PlanLockedSection allowed={topMoversAllowed} title="Top movers" onUpgrade={mtUpgrade('top_movers')}>
               <TrendTable
                 loading={topShimmer}
                 error={topError}
@@ -1021,21 +1095,24 @@ const MarketTrends = ({ onDrill, allowedPlatforms, onNetworkRestricted }) => {
                 color="#4285F4"
                 note={topNote}
                 emptyMsg={topUnsupported ? metaOnlyMsg : `No ${topType === 'cta' ? 'CTA' : 'advertiser'} data for ${metaNet} in this window.`}
-                onRowClick={(r) => drill(topType, r.label, topType === 'advertiser' ? (r.id || r.label) : r.label)}
-                onCompare={topType === 'advertiser' ? (r) => { setTerms((p) => (p.includes(r.label) || p.length >= 5 ? p : [...p, r.label])); trackMarketTrend('advertiser_compare'); } : undefined}
+                onRowClick={(r) => drillTracked('top_movers', topType, r.label, topType === 'advertiser' ? (r.id || r.label) : r.label)}
+                onCompare={topType === 'advertiser' ? (r) => { setTerms((p) => (p.includes(r.label) || p.length >= 5 ? p : [...p, r.label])); trackMarketTrend('advertiser_compare'); logMtActivity('advertiser_compare', { panel: 'top_movers', targetType: 'advertiser', target: r.label }); } : undefined}
                 onExport={exportTopMovers}
                 scope={<AdvScope terms={terms} activeTerm={topScope} onPick={setTopScope} />}
                 right={(
                   <div className="flex gap-1">
                     {TOP_TYPES.map((t) => (
-                      <button key={t.v} onClick={() => setTopType(t.v)} className={`text-[10px] px-2 py-0.5 rounded-md ${topType === t.v ? 'bg-[#335296] text-white' : 'bg-white/5 text-white/60'}`}>{t.label}</button>
+                      <button key={t.v} onClick={() => {
+                        if (t.v !== topType) logMtActivity('top_movers_type', { panel: 'top_movers', targetType: 'top_type', target: t.v });
+                        setTopType(t.v);
+                      }}className={`text-[10px] px-2 py-0.5 rounded-md ${topType === t.v ? 'bg-[#335296] text-white' : 'bg-white/5 text-white/60'}`}>{t.label}</button>
                     ))}
                   </div>
                 )} />
               </PlanLockedSection>
 
               {/* Rising categories — Google-Trends-style ranked table */}
-              <PlanLockedSection allowed={categoriesAllowed} title="Rising categories" onUpgrade={onNetworkRestricted}>
+              <PlanLockedSection allowed={categoriesAllowed} title="Rising categories" onUpgrade={mtUpgrade('rising_categories')}>
               <TrendTable
                 loading={risingShimmer}
                 error={risingError}
@@ -1049,13 +1126,13 @@ const MarketTrends = ({ onDrill, allowedPlatforms, onNetworkRestricted }) => {
                 color="#8b5cf6"
                 note={risingUnsupported ? '' : risingNote}
                 emptyMsg={risingUnsupported ? metaOnlyMsg : `No category data ${termMode ? `for “${risingScope || 'the compared advertisers'}” ` : ''}in this window — category is only tagged on Facebook, Instagram, Native, Pinterest & Google.`}
-                onRowClick={(r) => drill('category', r.label)}
+                onRowClick={(r) => drillTracked('rising_categories', 'category', r.label)}
                 onExport={exportRisingCategories}
                 scope={<AdvScope terms={terms} activeTerm={risingScope} onPick={setRisingScope} />} />
               </PlanLockedSection>
 
               {/* Top keywords */}
-              <PlanLockedSection allowed={keywordsAllowed} title="Top search keywords" onUpgrade={onNetworkRestricted} className="lg:col-span-2">
+              <PlanLockedSection allowed={keywordsAllowed} title="Top search keywords" onUpgrade={mtUpgrade('top_keywords')} className="lg:col-span-2">
               <Panel
                 loading={kwShimmer}
                 error={kwError}
@@ -1074,7 +1151,7 @@ const MarketTrends = ({ onDrill, allowedPlatforms, onNetworkRestricted }) => {
                       <XAxis type="number" tick={{ fontSize: 9, fill: 'currentColor' }} />
                       <YAxis type="category" dataKey="keyword" tick={{ fontSize: 9, fill: 'currentColor' }} width={132} interval={0} tickFormatter={shortLabel} />
                       <Tooltip {...CHART_TOOLTIP_STYLE} formatter={(v) => [`${v} ads`, 'Ads']} />
-                      <Bar dataKey="count" name="ads" fill="#f59e0b" radius={[0, 3, 3, 0]} cursor="pointer" onClick={(d) => drill('keyword', d?.keyword)} />
+                      <Bar dataKey="count" name="ads" fill="#f59e0b" radius={[0, 3, 3, 0]} cursor="pointer" onClick={(d) => drillTracked('top_keywords', 'keyword', d?.keyword)} />
                     </BarChart>
                   </ResponsiveContainer>
                 ) : <Empty msg="No keyword data for this window." />}
@@ -1096,10 +1173,10 @@ const MarketTrends = ({ onDrill, allowedPlatforms, onNetworkRestricted }) => {
             <h3 className="text-base font-semibold text-white mt-0.5 break-words">{drillItem.value}</h3>
             <p className="text-xs text-white/60 mt-2">Open this in the Ads Library to see every matching ad with full analytics.</p>
             <div className="flex gap-2 mt-4">
-              <button onClick={() => { const it = drillItem; setDrillItem(null); onDrill && onDrill(it.kind, it.queryValue, selected); }}
+              <button onClick={() => { const it = drillItem; setDrillItem(null); logMtActivity('open_in_ads_library', { panel: mtDrillPanel.current, targetType: it.kind, target: it.value }); onDrill && onDrill(it.kind, it.queryValue, selected); }}
                 className="flex-1 text-xs bg-[#335296] text-white rounded-lg px-3 py-2 font-medium">Open in Ads Library</button>
               {drillItem.kind === 'advertiser' && (
-                <button onClick={() => { const v = drillItem.value; setDrillItem(null); setTerms((p) => (p.includes(v) || p.length >= 5 ? p : [...p, v])); trackMarketTrend('advertiser_compare'); }}
+                <button onClick={() => { const v = drillItem.value; setDrillItem(null); setTerms((p) => (p.includes(v) || p.length >= 5 ? p : [...p, v])); trackMarketTrend('advertiser_compare'); logMtActivity('advertiser_compare', { panel: 'drill_popup', targetType: 'advertiser', target: v }); }}
                   className="text-xs text-white px-3 py-2 rounded-lg border border-theme-border">+ Compare</button>
               )}
               <button onClick={() => setDrillItem(null)} className="text-xs text-white/60 hover:text-white px-3 py-2 rounded-lg border border-theme-border">Close</button>

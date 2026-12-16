@@ -1714,11 +1714,18 @@ const AdGrid = ({
             };
             const adBudgetActive = ['adBudget', 'avg_ad_budget', 'ad_budget', 'budget'].some(k => isActiveFilterVal(filterValues?.[k]));
             const adBudgetPlatforms = ['facebook', 'instagram', 'youtube'];
+            // Platforms shown in the platform bar (SDUI navbar options). A platform
+            // hidden there (e.g. AdMob switched off in SDUI admin) must not be
+            // suggested here either, even if the backend still returns a count for it.
+            const visiblePlatformValues = (platformOptions || [])
+              .map((o) => String(o?.value ?? o?.label ?? '').toLowerCase())
+              .filter(Boolean);
             const platformsWithAds =
               adsMeta && typeof adsMeta === "object"
                 ? Object.entries(adsMeta)
                     .filter(([platform, count]) => {
                       if (count <= 0 || activePlatforms.includes(platform)) return false;
+                      if (visiblePlatformValues.length > 0 && !visiblePlatformValues.includes(platform.toLowerCase())) return false;
                       if (metaAdsLibActive && !activePlatforms.some(p => metaAdsLibPlatforms.includes(p.toLowerCase()))) {
                         return metaAdsLibPlatforms.includes(platform.toLowerCase());
                       }
