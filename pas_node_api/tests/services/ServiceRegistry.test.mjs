@@ -160,6 +160,62 @@ describe("ServiceRegistry > injectDatabases", () => {
   });
 });
 
+describe("ServiceRegistry > ES reconnect after startup", () => {
+  afterEach(() => { delete databaseManager.onElasticReconnected; });
+
+  it("registers one reconnect listener even if injectDatabases runs twice", () => {
+    databaseManager.onElasticReconnected = vi.fn();
+    const reg = freshSut();
+    reg.injectDatabases();
+    reg.injectDatabases();
+    expect(databaseManager.onElasticReconnected).toHaveBeenCalledTimes(1);
+  });
+
+  it("no listener when the database manager has no onElasticReconnected", () => {
+    const reg = freshSut();
+    expect(() => reg.injectDatabases()).not.toThrow();
+  });
+
+  it("updates the service db objects in place (dynamic + class instance)", () => {
+    let listener;
+    databaseManager.onElasticReconnected = vi.fn((fn) => { listener = fn; });
+    databaseManager.getSQL.mockReturnValue("sql");
+    databaseManager.getMongo.mockReturnValue("mongo");
+    databaseManager.getElastic.mockReturnValue(null); // ES was down at startup
+
+    const reg = freshSut();
+    const instanceDb = { sql: "sql", mongo: "mongo", elastic: null };
+    reg.services.set("facebook", { name: "facebook", instance: { db: instanceDb, injectDatabases() {} } });
+    reg.injectDatabases();
+    const dynamicDb = reg.getService("facebook").db;
+    expect(dynamicDb.elastic).toBeNull();
+
+    const es = { type: "elasticsearch" };
+    listener("facebook", es);
+
+    expect(reg.getService("facebook").db).toBe(dynamicDb); // same object, updated in place
+    expect(dynamicDb).toEqual({ sql: "sql", mongo: "mongo", elastic: es });
+    expect(instanceDb.elastic).toBe(es);
+    expect(childLog.info).toHaveBeenCalledWith(expect.stringContaining("injected into service after reconnect: facebook"));
+  });
+
+  it("creates service.db if the service has none yet", () => {
+    databaseManager.getSQL.mockReturnValue("sql");
+    databaseManager.getMongo.mockReturnValue("mongo");
+    const reg = freshSut();
+    reg.services.set("reddit", { name: "reddit" });
+    const es = { type: "elasticsearch" };
+    reg._applyReconnectedElastic("reddit", es);
+    expect(reg.getService("reddit").db).toEqual({ sql: "sql", mongo: "mongo", elastic: es });
+  });
+
+  it("ignores networks that have no registered service (e.g. user_activity)", () => {
+    const reg = freshSut();
+    expect(() => reg._applyReconnectedElastic("user_activity", {})).not.toThrow();
+    expect(childLog.info).not.toHaveBeenCalledWith(expect.stringContaining("after reconnect"));
+  });
+});
+
 describe("ServiceRegistry > registerRoutes", () => {
   function mkApp() { return { use: vi.fn() }; }
 

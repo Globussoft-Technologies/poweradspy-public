@@ -113,6 +113,26 @@ class ServiceRegistry {
         elastic: !!elastic
       });
     }
+
+    // An ES connection that failed at startup can be established later by
+    // DatabaseManager's background retry. Hand it to the service's existing
+    // `db` objects (updated in place, so any reference to them sees it).
+    if (!this._esReconnectHooked && typeof databaseManager.onElasticReconnected === 'function') {
+      this._esReconnectHooked = true;
+      databaseManager.onElasticReconnected((slug, elastic) => this._applyReconnectedElastic(slug, elastic));
+    }
+  }
+
+  _applyReconnectedElastic(slug, elastic) {
+    const service = this.services.get(slug);
+    if (!service) return;
+    if (service.instance && service.instance.db) service.instance.db.elastic = elastic;
+    if (service.db) {
+      service.db.elastic = elastic;
+    } else {
+      service.db = { sql: databaseManager.getSQL(slug), mongo: databaseManager.getMongo(slug), elastic };
+    }
+    log.info(`Elasticsearch connection injected into service after reconnect: ${slug}`);
   }
 
   /**

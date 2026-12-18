@@ -33,6 +33,14 @@ class DatabaseManager {
     this._liveHealth = new Map(); // networkSlug → { sql, mongo, elastic: {ok, checkedAt, error} }
     this._healthPingTimer = null;
     this.HEALTH_PING_INTERVAL_MS = 15000;
+
+    // Background ES reconnect (2026-12-18) — see _scheduleEsRetry().
+    this._esRetryPending = new Map(); // `${slug}:${dbConfigKey}` → { slug, dbConfigKey, elasticConfig }
+    this._esRetryTimer = null;
+    this._esRetryRunning = false;
+    this._esRetryAttempt = 0;
+    this._esRetryGeneration = 0; // bumped on shutdown so an in-flight attempt is discarded
+    this._esReconnectListeners = [];
   }
 
   /**
@@ -93,6 +101,7 @@ class DatabaseManager {
           }
         } catch (err) {
           log.error(`[${slug}] ✗ Elasticsearch connection failed`, { error: err.message });
+          this._scheduleEsRetry(slug, 'elastic', dbConfig.elastic);
         }
       }
 
@@ -105,6 +114,7 @@ class DatabaseManager {
           }
         } catch (err) {
           log.error(`[${slug}] ✗ Elasticsearch connection failed`, { error: err.message });
+          this._scheduleEsRetry(slug, 'elastic_tiktok', dbConfig.elastic_tiktok);
         }
       }
 
@@ -112,6 +122,7 @@ class DatabaseManager {
     }
 
     this.initialized = true;
+    this._armEsRetryTimer(); // no-op unless an ES connect above failed
     const totalNetworks = this.connections.size;
     const sqlCount = [...this.connections.values()].filter(c => c.sql).length;
     const mongoCount = [...this.connections.values()].filter(c => c.mongo).length;
@@ -398,9 +409,18 @@ class DatabaseManager {
 
     // Simple ping to test connection instead of cluster health
     // which throws kibana read privileges error on v6/v7
-    await client.ping();
-
-    const info = await client.info();
+    let info;
+    try {
+      await client.ping();
+      info = await client.info();
+    } catch (err) {
+      // The client is not cached on failure, so nothing else would ever close
+      // it. Release it and its socket agent now; otherwise each background
+      // retry (_scheduleEsRetry) would leak one client + agent.
+      try { await client.close(); } catch (_) { /* already failing */ }
+      if (agent && typeof agent.destroy === 'function') agent.destroy();
+      throw err;
+    }
     const versionNumber = info.version ? info.version.number : null;
     // ES 9 is typeless; esMajor is kept for logging and version-specific checks.
     const esMajor = versionNumber ? parseInt(versionNumber.split('.')[0], 10) : null;
@@ -519,6 +539,141 @@ class DatabaseManager {
     }
   }
 
+  // ─── Background ES reconnect (2026-12-18) ─────────────────
+  // connectAll() connects once. When the server reboots, the API can start a
+  // few seconds before Elasticsearch, and the networks that tried first were
+  // left with `elastic = null` until the API was restarted by hand (seen on
+  // dev 2026-12-18: Facebook missing from every search, user activity not
+  // saved). Networks whose ES connect failed at startup are retried here.
+  //
+  // Safety:
+  //  - Runs only for networks that failed; does nothing when ES was up.
+  //  - One timer for all pending networks, retried one after another, so the
+  //    first success creates the shared client and the rest reuse it.
+  //  - The next attempt is scheduled only after the current one finishes
+  //    (no overlap even if ES is slow rather than down).
+  //  - Backoff initialDelayMs → ×2 → capped at maxDelayMs.
+  //  - A failed attempt closes its client (_getOrCreateEsClient), so nothing leaks.
+  //  - Logs on the first failure, then every `logEveryAttempts` attempts.
+  //  - Timer is unref'd and stopped by disconnectAll().
+  //  - Off switch: databases.elastic.startupRetry.enabled = false.
+
+  _esRetrySettings() {
+    const s = (config.databases && config.databases.elastic && config.databases.elastic.startupRetry) || {};
+    const positive = (v, d) => (Number(v) > 0 ? Number(v) : d);
+    return {
+      enabled: s.enabled !== false,
+      initialDelayMs: positive(s.initialDelayMs, 10000),
+      maxDelayMs: positive(s.maxDelayMs, 60000),
+      logEveryAttempts: positive(s.logEveryAttempts, 5),
+    };
+  }
+
+  _scheduleEsRetry(slug, dbConfigKey, elasticConfig) {
+    const settings = this._esRetrySettings();
+    if (!settings.enabled) return;
+    const key = `${slug}:${dbConfigKey}`;
+    if (!this._esRetryPending.has(key)) {
+      this._esRetryPending.set(key, { slug, dbConfigKey, elasticConfig });
+      log.warn(`[${slug}] Elasticsearch unreachable at startup — will keep retrying in the background`);
+    }
+    // While connectAll() is still running it creates ES clients itself; the
+    // retry starts only after it finishes (it arms the timer at the end), so
+    // the two never create a client for the same node at the same time.
+    if (this.initialized) this._armEsRetryTimer();
+  }
+
+  _armEsRetryTimer() {
+    if (this._esRetryTimer || this._esRetryRunning || this._esRetryPending.size === 0) return;
+    const { initialDelayMs, maxDelayMs } = this._esRetrySettings();
+    const delay = Math.min(initialDelayMs * (2 ** Math.min(this._esRetryAttempt, 10)), maxDelayMs);
+    this._esRetryTimer = setTimeout(() => {
+      this._esRetryTimer = null;
+      this._runEsRetry().catch((e) => log.error('[es-retry] unexpected error', { error: e.message }));
+    }, delay);
+    if (this._esRetryTimer.unref) this._esRetryTimer.unref();
+  }
+
+  async _runEsRetry() {
+    const generation = this._esRetryGeneration;
+    this._esRetryRunning = true;
+    this._esRetryAttempt += 1;
+    const attempt = this._esRetryAttempt;
+    const { logEveryAttempts } = this._esRetrySettings();
+    // A failed ping costs several seconds (the client's own maxRetries). When
+    // one network fails, others on the same ES node would fail the same way,
+    // so they wait for the next round instead of each paying that cost.
+    const unreachableNodes = new Set();
+    try {
+      for (const [key, { slug, dbConfigKey, elasticConfig }] of [...this._esRetryPending]) {
+        if (generation !== this._esRetryGeneration) return;
+        const nodeKey = this._esClientCacheKey(elasticConfig);
+        if (unreachableNodes.has(nodeKey)) continue;
+        let conn;
+        try {
+          conn = dbConfigKey === 'elastic_tiktok'
+            ? await this._connectTiktokElastic(slug, elasticConfig)
+            : await this._connectElastic(slug, elasticConfig);
+        } catch (err) {
+          unreachableNodes.add(nodeKey);
+          if (attempt === 1 || attempt % logEveryAttempts === 0) {
+            log.warn(`[${slug}] Elasticsearch still unreachable (background retry #${attempt})`, { error: err.message });
+          }
+          continue;
+        }
+
+        // Shut down while this attempt was connecting: drop the new client.
+        if (generation !== this._esRetryGeneration) {
+          if (conn) await conn.close().catch(() => {});
+          return;
+        }
+
+        this._esRetryPending.delete(key);
+        if (!conn) continue; // ES module not installed — nothing to retry
+
+        const conns = this.connections.get(slug);
+        if (!conns || conns.elastic) {
+          await conn.close().catch(() => {});
+          continue;
+        }
+        conns.elastic = conn;
+        log.info(`[${slug}] ✓ Elasticsearch connected after background retry #${attempt} → ${elasticConfig.node}`);
+
+        for (const listener of this._esReconnectListeners) {
+          try {
+            listener(slug, conn);
+          } catch (e) {
+            log.error(`[${slug}] ES reconnect listener failed`, { error: e.message });
+          }
+        }
+      }
+    } finally {
+      if (generation === this._esRetryGeneration) {
+        this._esRetryRunning = false;
+        this._armEsRetryTimer();
+      }
+    }
+  }
+
+  /**
+   * Register a callback for when a network's ES connection is established by
+   * the background retry. ServiceRegistry uses it to update the `db` objects
+   * it handed to services at startup.
+   * @param {(slug: string, elastic: Object) => void} listener
+   */
+  onElasticReconnected(listener) {
+    if (typeof listener === 'function') this._esReconnectListeners.push(listener);
+  }
+
+  _stopEsRetry() {
+    this._esRetryGeneration += 1;
+    if (this._esRetryTimer) clearTimeout(this._esRetryTimer);
+    this._esRetryTimer = null;
+    this._esRetryPending.clear();
+    this._esRetryRunning = false;
+    this._esRetryAttempt = 0;
+  }
+
   // ─── Public API ─────────────────────────────────────────
 
   /**
@@ -584,6 +739,7 @@ class DatabaseManager {
    */
   async disconnectAll() {
     log.info('Closing all database connections...');
+    this._stopEsRetry();
 
     for (const [slug, conns] of this.connections) {
       try {

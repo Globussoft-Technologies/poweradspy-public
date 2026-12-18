@@ -711,7 +711,7 @@ const AdFilterBar = ({
       >
         {/* pwa: snaps tab by tab on swipe; RowSlider below adds ‹ › and the
             position indicator (in place of the native scrollbar). */}
-        <div ref={platformRowRef} className="flex w-full max-w-[760px] items-center gap-0.5 overflow-x-auto rounded-xl border border-theme-border bg-theme-card p-1 hide-scrollbar pwa:justify-between pwa:snap-x pwa:snap-proximity pwa:scroll-px-1 2xl:w-auto">
+        <div ref={platformRowRef} data-platform-row="" className="flex w-full max-w-[760px] items-center gap-0.5 overflow-x-auto rounded-xl border border-theme-border bg-theme-card p-1 hide-scrollbar pwa:justify-between pwa:snap-x pwa:snap-proximity pwa:scroll-px-1 2xl:w-auto">
           <PlatformTab
             label="All"
             active={isAllActive}
@@ -863,7 +863,8 @@ const AdFilterBar = ({
       {/* pwa: this row is the anchor for the Date / Ad Type / Sort dropdowns
           (their own wrappers go static), so each opens right under the row,
           aligned to the screen gutters, whichever button opened it. */}
-      <div className={`flex items-center gap-2 flex-wrap shrink-0 pwa:relative pwa:w-full pwa:flex-nowrap pwa:gap-1.5 ${pwaHideControls ? "pwa:hidden" : ""}`}>
+      {/* data-filter-controls: marker App.jsx measures so the search banner fits beside the platform tabs */}
+      <div data-filter-controls="" className={`flex items-center gap-2 flex-wrap shrink-0 pwa:relative pwa:w-full pwa:flex-nowrap pwa:gap-1.5 ${pwaHideControls ? "pwa:hidden" : ""}`}>
 
         {showCustomKeywordButton && (
           <button

@@ -1514,6 +1514,11 @@ const AdGrid = ({
           <AiSearchToast toast={aiToast} onDismiss={onAiToastDismiss} />
         </div>
 
+        {/* Slot for the search crawl-status banner: on screens where it can't fit beside
+            the platform tabs, App.jsx renders it here (in the page flow) so it pushes the
+            Total Ads / applied-filter row down instead of covering it. Empty otherwise. */}
+        <div data-search-banner-slot="" className="px-3" />
+
         {/* Row 2: Sort tabs */}
         {/* <div className="flex items-center gap-0.5 mb-6 px-3">
                 {sortTabs.map(tab => {

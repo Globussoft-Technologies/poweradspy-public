@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useLayoutEffect, useRef, useMemo, useCallback } from "react";
+import { createPortal } from "react-dom";
 
 // Hooks & Services
 import { useSDUI } from "./hooks/useSDUI";
@@ -2012,6 +2013,124 @@ const App = () => {
       window.removeEventListener('resize', measure);
     };
   }, [searchBannerVisible, searchBannerMessage]); // re-run when the banner shows or its text changes
+
+  // Fit the banner to the screen so it never covers the platform tabs. Measures the free
+  // space between the platform row's right edge and the right-side controls (date / filter /
+  // sort / AI analysed only) on the same row:
+  // - enough room (wide desktop): the banner sits inside that gap, 12px clear on both sides;
+  // - not enough room (laptop / tablet / phone browser, or the controls wrapped onto another
+  //   row): the banner stays at the top, centred just below the platform row.
+  // Only overrides the default spot — search/credits dropdown and installed-app placements
+  // are untouched (see the style below).
+  const [bannerFitStyle, setBannerFitStyle] = useState(null); // inline style override; null = default placement
+  // AdGrid's in-page slot the banner is rendered into when it can't fit beside the tabs; null = floating.
+  const [bannerSlotEl, setBannerSlotEl] = useState(null);
+  // Layout effect (not useEffect): the first measurement runs before the browser paints, so the
+  // banner never flashes in its old spot over the platform tabs on load / refresh.
+  useLayoutEffect(() => {
+    if (!searchBannerVisible || isInstalledMobile) { setBannerFitStyle(null); setBannerSlotEl(null); return undefined; }
+    const MIN_GAP = 280; // narrowest gap (px) the banner may sit in at the top
+    const startedAt = Date.now(); // when the banner appeared (for the "row never shows" fallback)
+    let measureRef = null;        // set below; lets the ResizeObserver call measure
+    const ro = typeof ResizeObserver === 'function' ? new ResizeObserver(() => measureRef && measureRef()) : null;
+    let retry = null;             // pending re-check while waiting for the platform row
+    // Header.jsx keeps a second filter bar that is laid out but invisible (opacity 0 /
+    // visibility hidden) until the page scrolls — it still has a size, so skip it explicitly.
+    const isShown = (el) => {
+      if (typeof el.checkVisibility === 'function') {
+        return el.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true, opacityProperty: true, visibilityProperty: true });
+      }
+      for (let n = el; n && n !== document.body; n = n.parentElement) { // fallback for older browsers
+        const cs = window.getComputedStyle(n);
+        if (cs.display === 'none' || cs.visibility === 'hidden' || cs.opacity === '0') return false;
+      }
+      return true;
+    };
+    const measure = () => {
+      // First visible platform row (hidden copies have no width; invisible ones are skipped).
+      const rowEl = Array.from(document.querySelectorAll('[data-platform-row]'))
+        .filter(isShown)
+        .find((el) => { const r = el.getBoundingClientRect(); return r.width > 0 && r.height > 0; });
+      const row = rowEl ? rowEl.getBoundingClientRect() : null;
+      if (rowEl && ro) ro.observe(rowEl); // re-measure the moment the row changes size (icons loading in)
+      // Page still loading — platform row not rendered yet, or only "ALL" is in it (the platform
+      // icons arrive a moment later and widen the row): keep the banner hidden instead of placing
+      // it and then moving it once the row settles. Give up waiting after 1.5s (e.g. the platform
+      // row is hidden on this screen) and place it anyway.
+      const rowReady = !!rowEl && rowEl.childElementCount > 1;
+      if (!rowReady && Date.now() - startedAt < 1500) {
+        setBannerFitStyle(null); // null = invisible (see the style below)
+        setBannerSlotEl(null);
+        window.clearTimeout(retry);
+        retry = window.setTimeout(measure, 150); // check again shortly
+        return;
+      }
+      let gap = null; // { left, right } of the free space next to the platform row
+      if (row) {
+        Array.from(document.querySelectorAll('[data-filter-controls]')).filter(isShown).forEach((el) => {
+          const r = el.getBoundingClientRect();
+          // Only controls on the same row as the platform tabs and to their right.
+          if (!r.width || r.bottom < row.top || r.top > row.bottom || r.left < row.right) return;
+          if (!gap || r.left < gap.right) gap = { left: row.right, right: r.left };
+        });
+      }
+      if (gap && gap.right - gap.left - 24 >= MIN_GAP) {
+        // Right edge pinned 12px before the date/filter buttons (not the left edge after the tabs),
+        // so if the tab row grows the banner only gets narrower instead of sliding sideways.
+        const viewportW = document.documentElement.clientWidth;
+        const next = {
+          left: 'auto',
+          right: `${Math.round(viewportW - gap.right + 12)}px`,
+          transform: 'none',
+          maxWidth: `${Math.floor(gap.right - gap.left - 24)}px`,
+        };
+        setBannerFitStyle((prev) => (prev && prev.right === next.right && prev.maxWidth === next.maxWidth ? prev : next));
+        setBannerSlotEl(null);
+        return;
+      }
+      // Not enough room beside the tabs: render it in the page, between the Quick Filters and
+      // the Total Ads / applied-filter row (AdGrid's slot), so it pushes content down instead
+      // of covering platforms, quick filters, applied filters or Total Ads.
+      const slot = document.querySelector('[data-search-banner-slot]');
+      if (slot) {
+        setBannerSlotEl((prev) => (prev === slot ? prev : slot));
+        setBannerFitStyle((prev) => (prev && prev.position === 'relative' ? prev : {
+          position: 'relative', top: 'auto', left: 'auto', right: 'auto', bottom: 'auto',
+          transform: 'none', width: 'auto', maxWidth: 'none', zIndex: 1,
+          marginTop: '8px', marginBottom: '4px',
+        }));
+        return;
+      }
+      setBannerSlotEl(null); // slot not on the page — fall back to floating below the platform row
+      // Not enough room beside the tabs: show it at the top, just below the platform row
+      // (8px gap) while that row is on screen; once the row scrolls up under the header,
+      // the banner stays at its usual top (87px, just below the header).
+      const DEFAULT_TOP = 87;
+      const topPx = row && row.bottom + 8 > DEFAULT_TOP ? Math.round(row.bottom + 8) : DEFAULT_TOP;
+      const next = {
+        top: `${topPx}px`,
+        left: '50%',
+        transform: 'translateX(-50%)',
+        width: 'max-content',
+        maxWidth: 'min(calc(100vw - 1.5rem), 580px)',
+      };
+      setBannerFitStyle((prev) => (prev && prev.top === next.top && prev.transform === next.transform ? prev : next));
+    };
+    measureRef = measure;
+    measure();                                         // right away, before the first paint
+    const raf = window.requestAnimationFrame(measure); // again after the next paint
+    const poll = window.setInterval(measure, 1000);    // late layout changes (controls appearing, row moving)
+    window.addEventListener('resize', measure);
+    window.addEventListener('scroll', measure, { passive: true, capture: true }); // filter bar padding changes on scroll
+    return () => {
+      window.cancelAnimationFrame(raf);
+      window.clearInterval(poll);
+      window.clearTimeout(retry);
+      if (ro) ro.disconnect();
+      window.removeEventListener('resize', measure);
+      window.removeEventListener('scroll', measure, { capture: true });
+    };
+  }, [searchBannerVisible, isInstalledMobile]);
 
   // Auto-open pricing modal when guest on public landing reaches the end of ads
   useEffect(() => {
@@ -4486,7 +4605,10 @@ const App = () => {
           (not dismissed) while an ad detail/analytics modal covers the page —
           state nothing depends on here, so it just reappears once the modal
           closes or the user navigates back to the Ads Library. */}
-      {searchBannerVisible && (
+      {searchBannerVisible && ((bannerEl) => (
+        // In-page slot (narrow screens, see bannerSlotEl) or floating as before.
+        bannerSlotEl && bannerSlotEl.isConnected && !searchDropdownOpen && !headerDropdownShrink ? createPortal(bannerEl, bannerSlotEl) : bannerEl
+      ))(
         <div
           ref={searchBannerRef}
           // Slide-in finished — the centering transform is in effect now, so the
@@ -4559,6 +4681,13 @@ const App = () => {
             ...(bannerAvoidMaxWidth != null && !headerDropdownShrink && !searchDropdownOpen // only when a cap was measured and the banner is in its default spot
               ? { maxWidth: `min(calc(100vw - 2rem), 580px, ${bannerAvoidMaxWidth}px)` }   // narrowest of: screen, 580px, measured cap
               : {}),                                                                        // otherwise keep the normal width
+            // Screen-size fit (see bannerFitStyle): inside the gap beside the platform tabs, or at
+            // the top just below the platform row. Not while the search / credits dropdown is open.
+            ...(bannerFitStyle && !searchDropdownOpen && !headerDropdownShrink
+              ? bannerFitStyle
+              : {}),
+            // Until its spot has been measured, keep it invisible rather than showing it over the tabs.
+            ...(!bannerFitStyle && !searchDropdownOpen && !headerDropdownShrink ? { visibility: 'hidden' } : {}),
           }}
         >
           <div className="w-6 h-6 shrink-0 rounded-full flex items-center justify-center text-white bg-[#335296] pwa:h-8 pwa:w-8 pwa:bg-white/15" style={isInstalledMobile ? { color: '#ffffff' } : undefined}>

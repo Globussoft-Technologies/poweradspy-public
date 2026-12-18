@@ -539,6 +539,12 @@ const MarketTrends = ({ onDrill, allowedPlatforms, onNetworkRestricted }) => {
     return () => clearTimeout(t);
   }, [selected, country, days, from, to, logMtActivity]);
   const mtUpgrade = (section) => () => { logMtActivity('upgrade_prompt', { panel: section, targetType: 'section', target: section }); onNetworkRestricted?.(); };
+  // Per-panel advertiser scope (AdvScope chips, compare mode only) — logged only
+  // when the pick actually changes; '' = all compared advertisers.
+  const mtScopePick = (panel, current, set) => (t) => {
+    if (t !== current) logMtActivity('advertiser_scope', { panel, targetType: 'advertiser', target: t || 'all' });
+    set(t);
+  };
 
   // Interest overview — no advertiser scope (the chart shows every term as its own line).
   useEffect(() => {
@@ -804,7 +810,7 @@ const MarketTrends = ({ onDrill, allowedPlatforms, onNetworkRestricted }) => {
   // action_name breakdown reads directly as which network(s) got picked.
   const netActionName = (list) => (list.length === AVAILABLE_NETWORKS.length ? 'all' : list.join(','));
   const selectAll = () => {
-    markMtFilters();
+    if (!isAllNets) markMtFilters();
     setSelected(AVAILABLE_NETWORKS);
     trackMarketTrend('all');
   };
@@ -818,7 +824,10 @@ const MarketTrends = ({ onDrill, allowedPlatforms, onNetworkRestricted }) => {
       onNetworkRestricted?.();
       return;
     }
-    markMtFilters();
+    // No-op clicks (the only selected network, or soloing the plan's single
+    // network) must not mark filters as user-changed.
+    const netUnchanged = isAllNets ? AVAILABLE_NETWORKS.length === 1 : (selected.length === 1 && selected[0] === n);
+    if (!netUnchanged) markMtFilters();
     setSelected((prev) => {
       const next = prev.length === AVAILABLE_NETWORKS.length ? [n]
         : prev.includes(n) ? (prev.length > 1 ? prev.filter((x) => x !== n) : prev)
@@ -894,7 +903,7 @@ const MarketTrends = ({ onDrill, allowedPlatforms, onNetworkRestricted }) => {
           </button>
           <select value={country} onChange={(e) => {
             const v = e.target.value;
-            markMtFilters();
+            if (v !== country) markMtFilters();
             setCountry(v);
             if (v) trackMarketTrend('country_filter_applied', { country: v });
           }}
@@ -903,9 +912,9 @@ const MarketTrends = ({ onDrill, allowedPlatforms, onNetworkRestricted }) => {
             {countryOpts.map((c) => <option key={c} value={c}>{c}</option>)}
           </select>
           <DateRangePicker days={days} from={from} to={to}
-            onPreset={(d) => { markMtFilters(); setDays(d); setFrom(''); setTo(''); trackMarketTrend(DATE_FILTER_EVENTS[d] || 'date_filter_custom_date'); }}
-            onRange={(f, t) => { markMtFilters(); setFrom(f); setTo(t); setDays('custom'); trackMarketTrend('date_filter_custom_date', { from: f, to: t }); }}
-            onClear={() => { markMtFilters(); setDays(30); setFrom(''); setTo(''); }} />
+            onPreset={(d) => { if (days !== d || from || to) markMtFilters(); setDays(d); setFrom(''); setTo(''); trackMarketTrend(DATE_FILTER_EVENTS[d] || 'date_filter_custom_date'); }}
+            onRange={(f, t) => { if (days !== 'custom' || f !== from || t !== to) markMtFilters(); setFrom(f); setTo(t); setDays('custom'); trackMarketTrend('date_filter_custom_date', { from: f, to: t }); }}
+            onClear={() => { if (days !== 30 || from || to) markMtFilters(); setDays(30); setFrom(''); setTo(''); }} />
         </div>
 
         {/* Compared search terms (advertisers) */}
@@ -1020,7 +1029,7 @@ const MarketTrends = ({ onDrill, allowedPlatforms, onNetworkRestricted }) => {
                 title={<span className="flex items-center gap-1.5"><Globe2 size={14} /> Ads by country{selected.length === 1 ? ` · ${NET_LABEL[selected[0]]}` : ''}</span>}
                 subtitle={`Where ads are running — each country bar stacked by network. Click a bar to filter.${scopeText(regionsScope)}`}
                 info="Ad counts grouped by the target country on each ad, top 12 shown. Bar length = total ads; each coloured segment is one network's share. Country names are normalised and merged across networks. Click a bar to filter the whole page."
-                scope={<AdvScope terms={terms} activeTerm={regionsScope} onPick={setRegionsScope} />}
+                scope={<AdvScope terms={terms} activeTerm={regionsScope} onPick={mtScopePick('ads_by_country', regionsScope, setRegionsScope)} />}
                 note={countryNote}>
                 {countryData.length ? (
                   <>
@@ -1035,9 +1044,11 @@ const MarketTrends = ({ onDrill, allowedPlatforms, onNetworkRestricted }) => {
                           <Bar key={n} dataKey={n} name={n} stackId="country" fill={NET_COLOR[n] || '#0ea5e9'}
                             radius={i === countryNets.length - 1 ? [0, 3, 3, 0] : 0}
                             cursor="pointer" onClick={(d) => {
-                              markMtFilters();
-                              setCountry(d?.country || '');
+                              // One record per bar click: 'country_filter' only — no
+                              // debounced 'filters_applied' on top of it.
                               if (d?.country) logMtActivity('country_filter', { panel: 'ads_by_country', targetType: 'country', target: d.country });
+                              else if (country) markMtFilters();
+                              setCountry(d?.country || '');
                             }} />
                         ))}
                       </BarChart>
@@ -1057,7 +1068,7 @@ const MarketTrends = ({ onDrill, allowedPlatforms, onNetworkRestricted }) => {
                 title={`Ads per category${metaNote}`}
                 subtitle={`Which categories advertisers push, compared across networks — each bar stacked by network. Click to drill.${scopeText(catScope)}`}
                 info="Ad counts grouped by the ad's category. Bar length = total ads in that category; each coloured segment is a network's contribution, so you can compare where a category is being advertised. Category is only stored on some networks (Facebook, Instagram, Native, Pinterest, Google). Click to open matching ads."
-                scope={<AdvScope terms={terms} activeTerm={catScope} onPick={setCatScope} />}
+                scope={<AdvScope terms={terms} activeTerm={catScope} onPick={mtScopePick('ads_per_category', catScope, setCatScope)} />}
                 note={catUnsupported ? '' : catNote}>
                 {catUnsupported ? <Empty msg={metaOnlyMsg} /> : catData.length ? (
                   <>
@@ -1096,9 +1107,9 @@ const MarketTrends = ({ onDrill, allowedPlatforms, onNetworkRestricted }) => {
                 note={topNote}
                 emptyMsg={topUnsupported ? metaOnlyMsg : `No ${topType === 'cta' ? 'CTA' : 'advertiser'} data for ${metaNet} in this window.`}
                 onRowClick={(r) => drillTracked('top_movers', topType, r.label, topType === 'advertiser' ? (r.id || r.label) : r.label)}
-                onCompare={topType === 'advertiser' ? (r) => { setTerms((p) => (p.includes(r.label) || p.length >= 5 ? p : [...p, r.label])); trackMarketTrend('advertiser_compare'); logMtActivity('advertiser_compare', { panel: 'top_movers', targetType: 'advertiser', target: r.label }); } : undefined}
+                onCompare={topType === 'advertiser' ? (r) => { setTerms((p) => (p.includes(r.label) || p.length >= 5 ? p : [...p, r.label])); trackMarketTrend('advertiser_compare'); if (!terms.includes(r.label) && terms.length < 5) logMtActivity('advertiser_compare', { panel: 'top_movers', targetType: 'advertiser', target: r.label }); } : undefined}
                 onExport={exportTopMovers}
-                scope={<AdvScope terms={terms} activeTerm={topScope} onPick={setTopScope} />}
+                scope={<AdvScope terms={terms} activeTerm={topScope} onPick={mtScopePick('top_movers', topScope, setTopScope)} />}
                 right={(
                   <div className="flex gap-1">
                     {TOP_TYPES.map((t) => (
@@ -1128,7 +1139,7 @@ const MarketTrends = ({ onDrill, allowedPlatforms, onNetworkRestricted }) => {
                 emptyMsg={risingUnsupported ? metaOnlyMsg : `No category data ${termMode ? `for “${risingScope || 'the compared advertisers'}” ` : ''}in this window — category is only tagged on Facebook, Instagram, Native, Pinterest & Google.`}
                 onRowClick={(r) => drillTracked('rising_categories', 'category', r.label)}
                 onExport={exportRisingCategories}
-                scope={<AdvScope terms={terms} activeTerm={risingScope} onPick={setRisingScope} />} />
+                scope={<AdvScope terms={terms} activeTerm={risingScope} onPick={mtScopePick('rising_categories', risingScope, setRisingScope)} />} />
               </PlanLockedSection>
 
               {/* Top keywords */}
@@ -1142,7 +1153,7 @@ const MarketTrends = ({ onDrill, allowedPlatforms, onNetworkRestricted }) => {
                 title="Top search keywords · Google"
                 subtitle={`Most-targeted Google search keywords in this window.${scopeText(kwScope)}`}
                 info="The search keywords advertisers target most on Google search ads (from each ad's target keyword), ranked by ad count. Available for Google only. Click a bar to open matching ads."
-                scope={<AdvScope terms={terms} activeTerm={kwScope} onPick={setKwScope} />}
+                scope={<AdvScope terms={terms} activeTerm={kwScope} onPick={mtScopePick('top_keywords', kwScope, setKwScope)} />}
                 note={kwUnsupported ? '' : kwNote}>
                 {kwUnsupported ? <Empty msg="Search-keyword data is available for Google search ads." /> : keywords.length ? (
                   <ResponsiveContainer width="100%" height={Math.max(220, keywords.length * 24)}>
@@ -1176,7 +1187,7 @@ const MarketTrends = ({ onDrill, allowedPlatforms, onNetworkRestricted }) => {
               <button onClick={() => { const it = drillItem; setDrillItem(null); logMtActivity('open_in_ads_library', { panel: mtDrillPanel.current, targetType: it.kind, target: it.value }); onDrill && onDrill(it.kind, it.queryValue, selected); }}
                 className="flex-1 text-xs bg-[#335296] text-white rounded-lg px-3 py-2 font-medium">Open in Ads Library</button>
               {drillItem.kind === 'advertiser' && (
-                <button onClick={() => { const v = drillItem.value; setDrillItem(null); setTerms((p) => (p.includes(v) || p.length >= 5 ? p : [...p, v])); trackMarketTrend('advertiser_compare'); logMtActivity('advertiser_compare', { panel: 'drill_popup', targetType: 'advertiser', target: v }); }}
+                <button onClick={() => { const v = drillItem.value; setDrillItem(null); setTerms((p) => (p.includes(v) || p.length >= 5 ? p : [...p, v])); trackMarketTrend('advertiser_compare'); if (!terms.includes(v) && terms.length < 5) logMtActivity('advertiser_compare', { panel: 'drill_popup', targetType: 'advertiser', target: v }); }}
                   className="text-xs text-white px-3 py-2 rounded-lg border border-theme-border">+ Compare</button>
               )}
               <button onClick={() => setDrillItem(null)} className="text-xs text-white/60 hover:text-white px-3 py-2 rounded-lg border border-theme-border">Close</button>

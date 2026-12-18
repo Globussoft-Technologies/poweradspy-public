@@ -548,6 +548,7 @@ const MARKET_TRENDS_ACTIONS = new Set([
   'export_top_movers',        // Top movers download icon
   'export_rising_categories', // Rising categories download icon
   'upgrade_prompt',           // locked network / locked section clicked
+  'advertiser_scope',         // per-panel advertiser scope picked (compare mode; target 'all' = all compared)
 ]);
 
 function buildMarketTrendsActivity(data) {
